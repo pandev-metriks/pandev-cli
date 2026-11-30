@@ -14,12 +14,12 @@
 #  edit the rendered copies by hand.
 #
 #  Tokens replaced by the publish step (do NOT pre-fill them here):
-#    2.5.35               — semantic version, e.g. 2.5.0
-#    v2.5.35-beta                   — release tag hosting the assets, e.g. v2.5.0-beta
+#    2.5.36               — semantic version, e.g. 2.5.0
+#    v2.5.36-beta                   — release tag hosting the assets, e.g. v2.5.0-beta
 #    Beta               — human-readable channel name: Beta | Stable
 #    pandev-cli-plugin-beta               — formula name: pandev-cli-plugin[-beta]
-#    d881b791f16db2026661380d8c3a3707ed7990663e42a295e98d6574175b22da  — checksum of the Windows .zip asset
-#    8279c8508bbc841ba791a4e3e0d273c46e6bb11868e85c432665669dd6149eb8 / 4972864a77c99f3e807c0facb92a08d24923a59778653096462cb43265e443f8 / e7f3500f9358d4fa267f649221b7ca3c7f31199424e2a14e45d309dc0b979f2a
+#    75b0df14fdd16fa5c56f1d982053350d3369c541830d0fc2b9586596ff77de6a  — checksum of the Windows .zip asset
+#    bcbb9cc4127d51567a461189bbf17535da14900c5e3b36a3cc0bd2160ecbf617 / e32648ca386988335f8280973dca75e033cf85366b7f57c3e035edd7a2038511 / 1547fa3cdc2ab57bfdc8506ee1323ff0f862137d884e2d2fe6324f67e4930a2f
 #                            — checksums of the tar.gz assets (the same tokens the
 #                              Formula uses); the direct install and the Homebrew
 #                              pre-check verify the download against them (PDM-5479)
@@ -39,8 +39,8 @@
 # =============================================================================
 set -e
 
-VERSION="2.5.35"
-TAG="v2.5.35-beta"
+VERSION="2.5.36"
+TAG="v2.5.36-beta"
 CHANNEL="Beta"
 FORMULA_NAME="pandev-cli-plugin-beta"
 
@@ -70,14 +70,14 @@ BIN_LINK="$BIN_DIR/pandev"
 
 # Windows-only: SHA256 of the .zip asset. Used to verify the download in the
 # `curl | bash` path where there's no Homebrew Formula to do it for us.
-WINDOWS_AMD64_SHA256="d881b791f16db2026661380d8c3a3707ed7990663e42a295e98d6574175b22da"
+WINDOWS_AMD64_SHA256="75b0df14fdd16fa5c56f1d982053350d3369c541830d0fc2b9586596ff77de6a"
 
 # macOS/Linux: SHA256 of the tar.gz assets. The Formula verifies its own download, but the
 # direct install had no check at all (PDM-5479), and the Homebrew path now downloads the
 # archive once before anything is removed.
-LINUX_AMD64_SHA256="8279c8508bbc841ba791a4e3e0d273c46e6bb11868e85c432665669dd6149eb8"
-MACOS_ARM64_SHA256="4972864a77c99f3e807c0facb92a08d24923a59778653096462cb43265e443f8"
-MACOS_AMD64_SHA256="e7f3500f9358d4fa267f649221b7ca3c7f31199424e2a14e45d309dc0b979f2a"
+LINUX_AMD64_SHA256="bcbb9cc4127d51567a461189bbf17535da14900c5e3b36a3cc0bd2160ecbf617"
+MACOS_ARM64_SHA256="e32648ca386988335f8280973dca75e033cf85366b7f57c3e035edd7a2038511"
+MACOS_AMD64_SHA256="1547fa3cdc2ab57bfdc8506ee1323ff0f862137d884e2d2fe6324f67e4930a2f"
 
 # `curl ... | bash -s -- --uninstall` removes PanDev instead of installing it.
 MODE="install"
@@ -113,6 +113,8 @@ done
 
 # Where the watcher keeps its temp files. Overridable only so that tests leave the real ones alone.
 PANDEV_TMP="${PANDEV_TMP:-/tmp}"
+# systemd as PID 1 is told by this folder (sd_booted); the tests point it elsewhere to run both branches.
+SYSTEMD_RUNTIME="${PANDEV_SYSTEMD_RUNTIME:-/run/systemd/system}"
 
 # -------------------------------------------------------
 # 1. Root check (skipped on Windows — Git Bash has no real "root")
@@ -237,38 +239,111 @@ pretty() {
     esac
 }
 
-# npx pandev is a SEPARATE PRODUCT: its own install command, its own uninstall (PDM-4862).
-# This script removes the team edition and never takes the npx edition with it. These are the
-# names npx owns inside the two directories the products share.
-NPX_CONFIG_FILES="b2c-dashboard.sh b2c-dashboard-open.sh b2c-dashboard.cmd b2c-dashboard-open.cmd \
-b2c-dashboard.vbs b2c-dashboard-open.vbs b2c-dashboard.log b2c.firstrun b2c.present autostart.off \
-autostart.unavailable dashboard.token budget.json budget.state.json cache zcode-workspace gemini-no-tools.toml gemini-workspace opencode-workspace \
-codex-catalog.json codex-workspace claude-workspace"
-NPX_HOME_FILES="profile-cache.json profile-domains.json profile-portrait.json profile.html"
-
-# Any trace that the npx edition's own uninstall removes is enough: a service without its shim
-# and a shim without its service both mean "the npx edition lives here". Whoever never took the
-# autostart still has b2c.present, written by every npx run. npx's cache (~/.npm/_npx) is no
-# sign: any `npx pandev` creates it, `npx pandev uninstall` too, and npm never clears it.
-npx_traces_present() {
-    for npx_mark in "$HOME/Library/LaunchAgents/io.pandev.b2c.dashboard.plist" \
-                    "$HOME/Library/LaunchAgents/io.pandev.b2c.dashboard-open.plist" \
-                    "$HOME/.config/systemd/user/pandev-b2c-dashboard.service" \
-                    "$HOME/.config/systemd/user/pandev-b2c-dashboard-open.service" \
-                    "$HOME/.config/pandev/b2c-dashboard.sh" \
-                    "$HOME/.config/pandev/b2c.firstrun" \
-                    "$HOME/.config/pandev/b2c.present" \
-                    "$HOME/.config/pandev/autostart.off"; do
-        if [ -e "$npx_mark" ]; then
-            return 0
+# What the closed npx pandev and the cost report left behind (PDM-5805): the login service that
+# started the dashboard daemon at every login, and the report files outside the folders this script
+# removes anyway — ~/pandev-cost.html holds prompt texts. The program cleans the same leftovers once
+# at the watcher's start (NpxLeftovers); this script does it too, because any version may be the one
+# installed here. Without systemd (a container, a toolbox sharing the home) the unit belongs to the
+# system where it runs, and systemctl would edit its links right on disk — then nothing is touched.
+NPX_LABELS="io.pandev.b2c.dashboard-open io.pandev.b2c.dashboard"
+NPX_UNITS="pandev-b2c-dashboard-open pandev-b2c-dashboard"
+# On a home shared with such a system these stay with it (the same lists as NpxLeftovers).
+NPX_KEEP_CONFIG="b2c-dashboard.sh b2c-dashboard-open.sh b2c-dashboard.log b2c.firstrun b2c.present autostart.off \
+autostart.unavailable dashboard.token budget.json budget.state.json cache zcode-workspace gemini-no-tools.toml \
+gemini-workspace opencode-workspace codex-catalog.json codex-workspace claude-workspace"
+NPX_KEEP_HOME="profile-cache.json profile-domains.json profile-portrait.json profile.html"
+# Files only the npx channel wrote: with any of them (or its service) here, autostart.off is written
+# and kept — a global `npm i -g pandev` of an old version stays on PATH and would set the service up again.
+NPX_CHANNEL_FILES="b2c-dashboard.sh b2c-dashboard-open.sh b2c-dashboard.cmd b2c-dashboard-open.cmd \
+b2c-dashboard.vbs b2c-dashboard-open.vbs b2c-dashboard.log b2c.firstrun b2c.present autostart.unavailable"
+npx_shared=0
+npx_traces=0
+# Like NpxLeftovers: the service manager is called only where the service is, and its removal is
+# checked by fact (launchctl print, systemctl is-active), not taken for granted.
+remove_npx_service() {
+    local name label unit found still waited
+    found=0
+    still=""
+    for name in $NPX_CHANNEL_FILES; do
+        if [ -e "$HOME/.config/pandev/$name" ]; then
+            npx_traces=1
         fi
     done
-    return 1
-}
-
-# installed globally: only npm removes it
-npx_package_present() {
-    command -v npm >/dev/null 2>&1 && npm ls -g --depth=0 pandev >/dev/null 2>&1
+    if [ -e "$HOME/pandev-open.html" ]; then
+        npx_traces=1
+    fi
+    if [[ "$OS" == "Darwin" ]]; then
+        for label in $NPX_LABELS; do
+            if [ -e "$HOME/Library/LaunchAgents/$label.plist" ]; then
+                found=1
+            fi
+        done
+        if [ "$found" = 0 ]; then
+            return 0
+        fi
+        npx_traces=1
+        for label in $NPX_LABELS; do
+            # the plist before its bootout, as in the program
+            rm -f "$HOME/Library/LaunchAgents/$label.plist"
+            launchctl bootout "gui/$uid/$label" 2>/dev/null || true
+        done
+        # bootout returns before launchd finishes the unload: wait for it up to 10 s, as the program
+        # does for the watcher's own service, before calling the service still loaded
+        waited=0
+        for label in $NPX_LABELS; do
+            while launchctl print "gui/$uid/$label" >/dev/null 2>&1; do
+                if [ "$waited" -ge 40 ]; then
+                    still="$still $label"
+                    break
+                fi
+                sleep 0.25
+                waited=$((waited + 1))
+            done
+        done
+        if [ -n "$still" ]; then
+            report_fail "The closed npx pandev's login service is still loaded:$still" \
+                "Sign out and back in, or run: launchctl bootout gui/$uid/io.pandev.b2c.dashboard"
+            return 0
+        fi
+    elif [ -d "$SYSTEMD_RUNTIME" ]; then
+        for unit in $NPX_UNITS; do
+            if [ -e "$HOME/.config/systemd/user/$unit.service" ]; then
+                found=1
+            fi
+        done
+        if [ "$found" = 0 ]; then
+            return 0
+        fi
+        npx_traces=1
+        for unit in $NPX_UNITS; do
+            systemctl --user disable --now "$unit" >/dev/null 2>&1 || true
+            systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
+            rm -f "$HOME/.config/systemd/user/$unit.service"
+        done
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        for unit in $NPX_UNITS; do
+            if systemctl --user is-active --quiet "$unit" 2>/dev/null; then
+                still="$still $unit"
+            fi
+        done
+        if [ -n "$still" ]; then
+            report_fail "The closed npx pandev's login service is still running:$still" \
+                "Run: systemctl --user disable --now$still"
+            return 0
+        fi
+    else
+        # either unit, as NpxLeftovers.belongsToAnotherSystem: one left alone is the other system's too
+        for unit in $NPX_UNITS; do
+            if [ -e "$HOME/.config/systemd/user/$unit.service" ]; then
+                npx_shared=1
+            fi
+        done
+        if [ "$npx_shared" = 1 ]; then
+            report_note "Leftovers of the closed npx pandev stay: its login service belongs to the system that shares this home - remove it there with  npx pandev@2.5.35 uninstall  or by updating PanDev there. No other system shares this home (systemd was turned off here)? Delete ~/.config/systemd/user/pandev-b2c-dashboard*.service and run this again"
+        fi
+        return 0
+    fi
+    report_ok "Login service of the closed npx pandev removed"
 }
 
 # Names in folder $1 that are not part of the skeleton (arguments as remove_skeleton). A function,
@@ -344,14 +419,20 @@ remove_dir_except() {
     return 0
 }
 
-# Processes of the TEAM edition only. The npx daemon runs the same jar, so it is told apart by
-# what only it has: its autostart shim, the npx cache in its path, or `dashboard --serve`.
+# Processes of PanDev, the closed npx edition's daemon included: it runs the same jar. On a shared
+# home (npx_shared) that daemon is the other system's and stays: told apart by its shim, the npx
+# cache in its path, or `dashboard --serve`.
 team_pids() {
-    pgrep -u "$uid" -f 'pandev-myapp\.jar|/pandev/bin/watcher\.sh' 2>/dev/null | while read -r pid; do
-        case "$(ps -o command= -p "$pid" 2>/dev/null || true)" in
-            *b2c-dashboard*|*_npx*|*"dashboard --serve"*) ;;
-            *) printf '%s ' "$pid" ;;
-        esac
+    # the shim as a running script (`/bin/sh <shim>`, as launchd and systemd ran it): an editor, `tail -f`
+    # or `bash -c '... b2c-dashboard.sh'` on its files is somebody's own. A script that gets the shim as
+    # a later argument still matches: the home may hold spaces, so the pattern cannot tell the first one
+    pgrep -u "$uid" -f 'pandev-myapp\.jar|/pandev/bin/watcher\.sh|^[^ ]*sh /.*/b2c-dashboard(-open)?\.sh( |$)' 2>/dev/null | while read -r pid; do
+        if [ "$npx_shared" = 1 ]; then
+            case "$(ps -o command= -p "$pid" 2>/dev/null || true)" in
+                *b2c-dashboard*|*_npx*|*"dashboard --serve"*) continue ;;
+            esac
+        fi
+        printf '%s ' "$pid"
     done
 }
 
@@ -449,16 +530,6 @@ run_uninstall() {
     uid="$(id -u)"
     echo ""
 
-    # The npx edition stays whatever we find: separate product, separate uninstall.
-    npx_stays=0
-    npx_note="npx pandev stays — it is a separate product: remove it with  npx pandev uninstall"
-    if npx_traces_present; then
-        npx_stays=1
-    elif npx_package_present; then
-        # only the global package: npx pandev uninstall would leave it, only npm removes it
-        npx_stays=1
-        npx_note="npx pandev stays — it is installed globally (npm i -g pandev): remove it with  npm uninstall -g pandev"
-    fi
     had_service=0
     if [[ "$OS" == "Darwin" ]]; then
         if [ -e "$HOME/Library/LaunchAgents/io.pandev.watcher.plist" ]; then
@@ -480,6 +551,8 @@ run_uninstall() {
     if [ "$had_service" = 1 ]; then
         report_ok "Background service removed"
     fi
+    # the closed npx pandev's login service too: it would bring its daemon back
+    remove_npx_service
 
     # 2. Whatever still runs: SIGTERM first — the watcher flushes its queue to disk — then SIGKILL.
     #    The sweep repeats until a round finds nothing: a supervisor that is still loaded brings
@@ -505,15 +578,20 @@ run_uninstall() {
 
     # 3. Hooks, settings, data, the program.
     remove_shell_hooks
-    keep_config=""
-    keep_home=""
-    config_label="Settings and credentials removed (~/.config/pandev)"
-    if [ "$npx_stays" = 1 ]; then
-        keep_config="$NPX_CONFIG_FILES"
-        keep_home="$NPX_HOME_FILES"
-        config_label="Settings and credentials removed; the npx edition's files kept (~/.config/pandev)"
+    if [ "$npx_shared" = 1 ]; then
+        remove_dir_except "$HOME/.config/pandev" "Settings and credentials removed; the other system's npx leftovers kept (~/.config/pandev)" "$NPX_KEEP_CONFIG"
+    else
+        # autostart.off stays (and is written if npx pandev was here), as in the program
+        if [ "$npx_traces" = 1 ] && [ ! -e "$HOME/.config/pandev/autostart.off" ]; then
+            mkdir -p "$HOME/.config/pandev" 2>/dev/null || true
+            date +%s > "$HOME/.config/pandev/autostart.off" 2>/dev/null || true
+        fi
+        if [ -e "$HOME/.config/pandev/autostart.off" ]; then
+            remove_dir_except "$HOME/.config/pandev" "Settings and credentials removed; autostart.off kept: older npx pandev versions read it and do not set up their login service again (~/.config/pandev)" "autostart.off"
+        else
+            remove_path "$HOME/.config/pandev" "Settings and credentials removed (~/.config/pandev)"
+        fi
     fi
-    remove_dir_except "$HOME/.config/pandev" "$config_label" "$keep_config"
     remove_path "$HOME/.local/share/pandev" "Program data removed (~/.local/share/pandev)"
     remove_path "$HOME/Library/Application Support/pandev" "Program data removed (~/Library/Application Support/pandev)"
     remove_path "$HOME/.local/share/pandev-cli-plugin" "Old program files removed (~/.local/share/pandev-cli-plugin)"
@@ -521,12 +599,13 @@ run_uninstall() {
     remove_our_link "$BIN_LINK"
     remove_our_link "$BIN_DIR/pandev-cli-plugin"
     remove_path "$BIN_DIR/pandev-mcp" "MCP server shim removed (~/.local/bin/pandev-mcp)"
-    remove_dir_except "$INSTALL_DIR" "Program files and local data removed (~/.pandev)" "$keep_home"
-    if [ "$npx_stays" = 0 ]; then
-        # Both pages are rebuilt by whoever runs `cost web`; ~/pandev-cost.html holds prompt
-        # texts, so it goes as soon as nobody is left to rebuild it.
-        remove_path "$HOME/pandev-open.html" "Dashboard jump page removed"
-        remove_path "$HOME/pandev-cost.html" "Dashboard page removed (~/pandev-cost.html)"
+    if [ "$npx_shared" = 1 ]; then
+        remove_dir_except "$INSTALL_DIR" "Program files and local data removed (~/.pandev)" "$NPX_KEEP_HOME"
+    else
+        remove_path "$INSTALL_DIR" "Program files and local data removed (~/.pandev)"
+        # pages of the closed cost report (PDM-5805); ~/pandev-cost.html holds prompt texts
+        remove_path "$HOME/pandev-open.html" "Jump page of the closed npx pandev removed (~/pandev-open.html)"
+        remove_path "$HOME/pandev-cost.html" "Data of the closed cost report removed (~/pandev-cost.html)"
     fi
     for f in "$PANDEV_TMP"/pandev_*; do
         if [ -O "$f" ]; then
@@ -546,11 +625,6 @@ run_uninstall() {
         else
             report_ok "Program removed (Homebrew)"
         fi
-    fi
-
-    # also when only its global package is here (npx_package_present)
-    if [ "$npx_stays" = 1 ]; then
-        report_note "$npx_note"
     fi
 
     # A system daemon of an early macOS version; only root can remove it, and we do not sudo.
@@ -582,7 +656,8 @@ run_uninstall() {
         found_pandev="$(command -v pandev)"
         case "$found_pandev$(readlink "$found_pandev" 2>/dev/null || true)" in
             *node_modules*)
-                report_note "The npx edition answers \`pandev\` here ($found_pandev) — it is removed by: npx pandev uninstall" ;;
+                # the closed npx edition (npm i -g pandev): PanDev too, and only npm removes it
+                report_fail "The closed npx pandev is still installed globally: \`pandev\` here is $found_pandev" "npm installed it - remove it with  npm uninstall -g pandev" ;;
             *)
                 report_fail "A pandev command is still on PATH: $found_pandev" "It was not installed by these installers; remove it by hand if it is PanDev." ;;
         esac
@@ -593,11 +668,7 @@ run_uninstall() {
     fi
     echo ""
     if [ "$UNINSTALL_CLEAN" = 1 ]; then
-        if [ "$npx_stays" = 1 ]; then
-            echo "✅ The PanDev CLI Plugin is removed."
-        else
-            echo "✅ PanDev is fully removed."
-        fi
+        echo "✅ PanDev is fully removed."
         return 0
     fi
     echo "❌ Some parts of PanDev are still here — see ✗ above."

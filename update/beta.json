@@ -1,48 +1,44 @@
 {
   "schema": 1,
   "channel": "beta",
-  "version": "2.5.35",
-  "tag": "v2.5.35-beta",
-  "commit": "575786d5c9efd0aa65c2f18b858db3bef2b4a79b",
-  "issued_at": "2026-11-30T01:03:27Z",
-  "expires_at": "2026-12-14T01:03:27Z",
+  "version": "2.5.36",
+  "tag": "v2.5.36-beta",
+  "commit": "451a4d31bd923c4704f27cb8b051298bf19c6231",
+  "issued_at": "2026-11-30T13:10:31Z",
+  "expires_at": "2026-12-14T13:10:31Z",
   "paused": false,
   "revoked": [],
   "assets": {
-    "pandev-cli-plugin_2.5.35_Linux_amd64.tar.gz": {
-      "sha256": "8279c8508bbc841ba791a4e3e0d273c46e6bb11868e85c432665669dd6149eb8",
-      "size": 58386420
+    "pandev-cli-plugin_2.5.36_Linux_amd64.tar.gz": {
+      "sha256": "bcbb9cc4127d51567a461189bbf17535da14900c5e3b36a3cc0bd2160ecbf617",
+      "size": 56735249
     },
-    "pandev-cli-plugin_2.5.35_Windows_amd64.zip": {
-      "sha256": "d881b791f16db2026661380d8c3a3707ed7990663e42a295e98d6574175b22da",
-      "size": 38921698
+    "pandev-cli-plugin_2.5.36_Windows_amd64.zip": {
+      "sha256": "75b0df14fdd16fa5c56f1d982053350d3369c541830d0fc2b9586596ff77de6a",
+      "size": 38080935
     },
-    "pandev-cli-plugin_2.5.35_Windows_amd64_portable.zip": {
-      "sha256": "f2573907fac6dcc1e99aa04249fa521c153240d3b3355200b21617807eb55d5e",
-      "size": 38217088
+    "pandev-cli-plugin_2.5.36_macOS_amd64.tar.gz": {
+      "sha256": "1547fa3cdc2ab57bfdc8506ee1323ff0f862137d884e2d2fe6324f67e4930a2f",
+      "size": 53674557
     },
-    "pandev-cli-plugin_2.5.35_macOS_amd64.tar.gz": {
-      "sha256": "e7f3500f9358d4fa267f649221b7ca3c7f31199424e2a14e45d309dc0b979f2a",
-      "size": 55352358
-    },
-    "pandev-cli-plugin_2.5.35_macOS_arm64.tar.gz": {
-      "sha256": "4972864a77c99f3e807c0facb92a08d24923a59778653096462cb43265e443f8",
-      "size": 53982546
+    "pandev-cli-plugin_2.5.36_macOS_arm64.tar.gz": {
+      "sha256": "e32648ca386988335f8280973dca75e033cf85366b7f57c3e035edd7a2038511",
+      "size": 52313071
     }
   },
   "formula": {
     "path": "Formula/pandev-cli-plugin-beta.rb",
-    "sha256": "3a524750faba104f94851d301da12b698eab5f86615e5e76bf26f12ca83ffe97",
+    "sha256": "17ae2986bfaddb14c4aa14ff5920f989e222a6a924dae12643ff71298bc0f390",
     "size": 3011
   },
   "installers": {
     "install-experimental.sh": {
-      "sha256": "afff0543a4006c38ec9d96f8994ed2ae71772982813541484c5a6e6e18f6570d",
-      "size": 58287
+      "sha256": "6959c86e4bb8bcaf7a1ce9be1615f013143e14320d1eb9b9f3db311f1d476890",
+      "size": 62301
     },
     "install-experimental.ps1": {
-      "sha256": "163b7bf920effdcde6e28a0ee8082ba29b5b20ecd56c4081f691d2fdf03c08c5",
-      "size": 38532
+      "sha256": "1e29cac20f6b147c148bf689f29ccf08ec8c79844fa64e00353ed49e75bcdb8d",
+      "size": 44561
     }
   }
 }

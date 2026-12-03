@@ -12,7 +12,11 @@ What it sends:
   arguments, flags, output or environment variables.
 - **From AI coding agents** — the text of your prompts, with personal data and secrets masked
   on your machine before anything is sent; the model and token counts; the files the agent
-  edited, with lines added and removed; commits made in the terminal.
+  edited, with lines added and removed. The agents' replies are not sent.
+- **Commits** in the repositories you work in from the terminal, made by you or by an agent —
+  hash, branch, repository address, message, author name and email.
+- **The folder structure** of those repositories — folder paths only, no files and no file
+  contents.
 
 How it shows up in PanDev Metrics:
 [CLI plugin overview](https://pandev-metrics.com/docs/setup/cli/overview).

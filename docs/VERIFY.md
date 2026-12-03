@@ -8,7 +8,7 @@ its channel:
 | prod | `update/prod.json` + `update/prod.json.sig` | `install.sh`, `install.ps1` | `Formula/pandev-cli-plugin.rb` |
 | beta | `update/beta.json` + `update/beta.json.sig` | `install-experimental.sh`, `install-experimental.ps1` | `Formula/pandev-cli-plugin-beta.rb` |
 
-The release archives are on the [Releases](../../releases) page.
+The release archives are on the [Releases](https://github.com/pandev-metriks/pandev-cli/releases) page.
 
 The manifest is signed with Ed25519. The signing key is kept in PanDev's key vault, outside
 GitHub, and cannot be exported: someone who breaks into this repository can replace files here
@@ -54,4 +54,5 @@ changed since it was uploaded. The signed manifest is what says PanDev published
 
 If `pandev verify` or the manual check refuses an archive of the version the manifest names, or
 an installer or formula downloaded together with the manifest, the file is not the one PanDev
-published. Do not run it, and report it privately — see [SECURITY.md](../SECURITY.md).
+published. Do not run it, and report it privately to **admin@pandev.io** — see
+[SECURITY.md](../SECURITY.md).

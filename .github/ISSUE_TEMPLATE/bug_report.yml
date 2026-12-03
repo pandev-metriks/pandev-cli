@@ -10,7 +10,8 @@ body:
         first.
 
         If this is about the token, updates or data leaving your machine, please close this and
-        [file it privately](../../security/advisories/new) instead.
+        email **admin@pandev.io** instead — see
+        [SECURITY.md](https://github.com/pandev-metriks/pandev-cli/blob/main/SECURITY.md).
 
   - type: input
     id: version

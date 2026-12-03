@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security issue — token, updates, data leaving your machine
-    url: https://github.com/pandev-metriks/pandev-cli/security/advisories/new
-    about: Please do not use a public issue for these.
+    url: https://github.com/pandev-metriks/pandev-cli/blob/main/SECURITY.md
+    about: Email admin@pandev.io — please do not use a public issue for these.
   - name: Documentation — install, updates, troubleshooting
     url: https://pandev-metrics.com/docs/setup/cli/overview
     about: Step-by-step guides for macOS, Linux and Windows.

@@ -6,9 +6,8 @@ body:
     attributes:
       value: |
         One thing the plugin will not do, so you don't spend time writing it up: **record
-        command arguments, flags, output or environment variables.** From the shell it sends the
-        base command name and the time you ran it. That limit is the privacy contract, not an
-        oversight.
+        command arguments, flags, output or environment variables.** That limit is the privacy
+        contract, not an oversight.
 
   - type: textarea
     id: what

@@ -22,7 +22,7 @@ Copyright (c) 2026 PanDev. All rights reserved.
 
    This software is distributed as a compiled binary; its source code is not
    published. It nevertheless makes specific claims about what it reads and
-   about the fact that it transmits nothing.
+   what it sends.
 
    Those claims are meant to be checked. Nothing in this license restricts you
    from observing, measuring or restricting this software as it runs on your
@@ -41,17 +41,3 @@ Copyright (c) 2026 PanDev. All rights reserved.
    WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
    OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
-
-5. Cost figures
-
-   Cost figures produced by this software are estimates computed from provider
-   rate tables that may change without notice. They are not an invoice and
-   carry no guarantee of accuracy. Always reconcile against your provider's
-   own billing.
-
-6. Your data
-
-   This software reads files on your machine and transmits nothing. It has no
-   network client and collects no telemetry of any kind. Files it writes — the
-   dashboard produced by `pandev web` — may contain your prompt text; you are
-   responsible for how you store and share them.

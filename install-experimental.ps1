@@ -31,9 +31,9 @@
     copies - the install logic itself is channel-agnostic.
 
     Tokens replaced by the publish step (do NOT pre-fill them here):
-      2.5.36               - semantic version, e.g. 2.5.0
-      v2.5.36-beta                   - release tag hosting the assets, e.g. v2.5.0-beta
-      75b0df14fdd16fa5c56f1d982053350d3369c541830d0fc2b9586596ff77de6a  - checksum of the Windows .zip asset
+      2.5.41               - semantic version, e.g. 2.5.0
+      v2.5.41-beta                   - release tag hosting the assets, e.g. v2.5.0-beta
+      bd5eedc303cf1be2087269627bfbf20a8ce40400e6e1a9c6d4f8fc5a2d218dcf  - checksum of the Windows .zip asset
       pandev-metriks/pandev-cli                  - repo whose GitHub release hosts the .zip
       Beta               - display label: Beta or Stable
 
@@ -497,9 +497,9 @@ $PandevInstallOutcome = @{ Code = 1 }
     }
 
     # Templated by CI. Publish step rewrites these literals on every release.
-    $VERSION = '2.5.36'
-    $TAG = 'v2.5.36-beta'
-    $WINDOWS_AMD64_SHA256 = '75b0df14fdd16fa5c56f1d982053350d3369c541830d0fc2b9586596ff77de6a'
+    $VERSION = '2.5.41'
+    $TAG = 'v2.5.41-beta'
+    $WINDOWS_AMD64_SHA256 = 'bd5eedc303cf1be2087269627bfbf20a8ce40400e6e1a9c6d4f8fc5a2d218dcf'
 
     $REPO = 'pandev-metriks/pandev-cli'
     $ASSET_NAME = "pandev-cli-plugin_${VERSION}_Windows_amd64.zip"
@@ -525,7 +525,7 @@ $PandevInstallOutcome = @{ Code = 1 }
 
     # Detect un-templated state by SHA *shape* (64 lowercase hex chars),
     # NOT by literal token equality. Earlier we compared against
-    # '75b0df14fdd16fa5c56f1d982053350d3369c541830d0fc2b9586596ff77de6a', but the publish step's str.replace runs
+    # 'bd5eedc303cf1be2087269627bfbf20a8ce40400e6e1a9c6d4f8fc5a2d218dcf', but the publish step's str.replace runs
     # over THE WHOLE FILE - including the literal token inside this check
     # - so after templating the comparison became
     # "$WINDOWS_AMD64_SHA256 -eq <the actual hash>", which is always true,

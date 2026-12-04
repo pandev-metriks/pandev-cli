@@ -14,12 +14,12 @@
 #  edit the rendered copies by hand.
 #
 #  Tokens replaced by the publish step (do NOT pre-fill them here):
-#    2.5.36               — semantic version, e.g. 2.5.0
-#    v2.5.36-beta                   — release tag hosting the assets, e.g. v2.5.0-beta
+#    2.5.41               — semantic version, e.g. 2.5.0
+#    v2.5.41-beta                   — release tag hosting the assets, e.g. v2.5.0-beta
 #    Beta               — human-readable channel name: Beta | Stable
 #    pandev-cli-plugin-beta               — formula name: pandev-cli-plugin[-beta]
-#    75b0df14fdd16fa5c56f1d982053350d3369c541830d0fc2b9586596ff77de6a  — checksum of the Windows .zip asset
-#    bcbb9cc4127d51567a461189bbf17535da14900c5e3b36a3cc0bd2160ecbf617 / e32648ca386988335f8280973dca75e033cf85366b7f57c3e035edd7a2038511 / 1547fa3cdc2ab57bfdc8506ee1323ff0f862137d884e2d2fe6324f67e4930a2f
+#    bd5eedc303cf1be2087269627bfbf20a8ce40400e6e1a9c6d4f8fc5a2d218dcf  — checksum of the Windows .zip asset
+#    1077940e34f1dd901cb105f23c9db7ab0ffa9d186c6b529bc0bac33e0a719779 / b16c3087353b6e11f880c1ae822fb85e7fc882bab9462e6333d1617654f7b564 / 4b0c9a25856d743084da4b6c80c1bb097195e276b5aa0b85f28eb9d4426084a0
 #                            — checksums of the tar.gz assets (the same tokens the
 #                              Formula uses); the direct install and the Homebrew
 #                              pre-check verify the download against them (PDM-5479)
@@ -39,8 +39,8 @@
 # =============================================================================
 set -e
 
-VERSION="2.5.36"
-TAG="v2.5.36-beta"
+VERSION="2.5.41"
+TAG="v2.5.41-beta"
 CHANNEL="Beta"
 FORMULA_NAME="pandev-cli-plugin-beta"
 
@@ -70,14 +70,14 @@ BIN_LINK="$BIN_DIR/pandev"
 
 # Windows-only: SHA256 of the .zip asset. Used to verify the download in the
 # `curl | bash` path where there's no Homebrew Formula to do it for us.
-WINDOWS_AMD64_SHA256="75b0df14fdd16fa5c56f1d982053350d3369c541830d0fc2b9586596ff77de6a"
+WINDOWS_AMD64_SHA256="bd5eedc303cf1be2087269627bfbf20a8ce40400e6e1a9c6d4f8fc5a2d218dcf"
 
 # macOS/Linux: SHA256 of the tar.gz assets. The Formula verifies its own download, but the
 # direct install had no check at all (PDM-5479), and the Homebrew path now downloads the
 # archive once before anything is removed.
-LINUX_AMD64_SHA256="bcbb9cc4127d51567a461189bbf17535da14900c5e3b36a3cc0bd2160ecbf617"
-MACOS_ARM64_SHA256="e32648ca386988335f8280973dca75e033cf85366b7f57c3e035edd7a2038511"
-MACOS_AMD64_SHA256="1547fa3cdc2ab57bfdc8506ee1323ff0f862137d884e2d2fe6324f67e4930a2f"
+LINUX_AMD64_SHA256="1077940e34f1dd901cb105f23c9db7ab0ffa9d186c6b529bc0bac33e0a719779"
+MACOS_ARM64_SHA256="b16c3087353b6e11f880c1ae822fb85e7fc882bab9462e6333d1617654f7b564"
+MACOS_AMD64_SHA256="4b0c9a25856d743084da4b6c80c1bb097195e276b5aa0b85f28eb9d4426084a0"
 
 # `curl ... | bash -s -- --uninstall` removes PanDev instead of installing it.
 MODE="install"
@@ -115,6 +115,9 @@ done
 PANDEV_TMP="${PANDEV_TMP:-/tmp}"
 # systemd as PID 1 is told by this folder (sd_booted); the tests point it elsewhere to run both branches.
 SYSTEMD_RUNTIME="${PANDEV_SYSTEMD_RUNTIME:-/run/systemd/system}"
+# The process table (Linux) and the macOS pkg's folder; overridable only for the tests.
+PROC_DIR="${PANDEV_PROC:-/proc}"
+PKG_APP_DIR="${PANDEV_PKG_APP:-/usr/local/opt/pandev-cli-plugin}"
 
 # -------------------------------------------------------
 # 1. Root check (skipped on Windows — Git Bash has no real "root")
@@ -169,16 +172,27 @@ echo "Platform detected: $OS_NAME / $ARCH_NAME"
 stop_team_watcher() {
     if [[ "$OS" == "Darwin" ]]; then
         launchctl bootout "gui/$(id -u)/io.pandev.watcher" 2>/dev/null || true
-        rm -f "$HOME/Library/LaunchAgents/io.pandev.watcher.plist"
-    elif command -v systemctl &>/dev/null; then
-        systemctl --user disable --now pandev-watcher.service 2>/dev/null || true
-        rm -f "$HOME/.config/systemd/user/pandev-watcher.service"
-        systemctl --user daemon-reload 2>/dev/null || true
-        # Юнит снят с диска, но systemd помнит его как failed: служба падает от нашего же
-        # SIGTERM, и запись остаётся в `systemctl --user --failed` до перезагрузки.
-        systemctl --user reset-failed pandev-watcher.service 2>/dev/null || true
+        # не удалился — итог скажет это своей строкой, без сырой ошибки rm (PDM-5157)
+        rm -f "$HOME/Library/LaunchAgents/io.pandev.watcher.plist" 2>/dev/null || true
+    else
+        if command -v systemctl &>/dev/null; then
+            systemctl --user disable --now pandev-watcher.service 2>/dev/null || true
+        fi
+        # файл юнита — и без systemctl (контейнер), как pandev --uninstall: иначе «Background service
+        # removed» было бы неправдой, а файл оставался (PDM-5157)
+        rm -f "$HOME/.config/systemd/user/pandev-watcher.service" 2>/dev/null || true
+        if command -v systemctl &>/dev/null; then
+            systemctl --user daemon-reload 2>/dev/null || true
+            # Юнит снят с диска, но systemd помнит его как failed: служба падает от нашего же
+            # SIGTERM, и запись остаётся в `systemctl --user --failed` до перезагрузки.
+            systemctl --user reset-failed pandev-watcher.service 2>/dev/null || true
+        fi
     fi
-    pkill -u "$(id -u)" -f 'pandev-myapp\.jar --watcher' 2>/dev/null || true
+    # this user's watchers of the jar (tar.gz, brew) - not another system's with its own home (other_system):
+    # pkill cannot tell them apart (review of !163)
+    for pid in $(pgrep -u "$(id -u)" -f 'pandev-myapp\.jar --watcher' 2>/dev/null); do
+        other_system "$pid" || kill "$pid" 2>/dev/null || true
+    done
 }
 
 # PanDev changes nothing in Homebrew but its own formulas. Unasked, brew install and uninstall
@@ -427,12 +441,94 @@ team_pids() {
     # or `bash -c '... b2c-dashboard.sh'` on its files is somebody's own. A script that gets the shim as
     # a later argument still matches: the home may hold spaces, so the pattern cannot tell the first one
     pgrep -u "$uid" -f 'pandev-myapp\.jar|/pandev/bin/watcher\.sh|^[^ ]*sh /.*/b2c-dashboard(-open)?\.sh( |$)' 2>/dev/null | while read -r pid; do
+        other_system "$pid" && continue
         if [ "$npx_shared" = 1 ]; then
             case "$(ps -o command= -p "$pid" 2>/dev/null || true)" in
                 *b2c-dashboard*|*_npx*|*"dashboard --serve"*) continue ;;
             esac
         fi
         printf '%s ' "$pid"
+    done
+    deb_pids
+}
+
+# A launcher of an app image of PanDev (PDM-5157): <app>/bin/<name> whose <app>/lib/app/<name>.cfg
+# names our jar - the jpackage launchers of the .deb (/opt/pandev/bin/pandev-watcher, -mcp, pandev).
+# They host the JVM in their own process and pass no jar on the command line, so the patterns above
+# never saw the .deb's watcher: it outlived the uninstall and wrote ~/.local/share/pandev again.
+# The same test as the program's own (Uninstall.isOurLauncher). Prints the app image's folder.
+# deb_app_of <exe> [<root>]: the cfg looked up under the process's own root as well - the .deb in a
+# toolbox on a host without one has it only there (review of !163).
+deb_app_of() {
+    local exe="${1% (deleted)}" root="${2:-}" name app
+    name="${exe##*/}"
+    case "$name" in pandev|pandev-watcher|pandev-mcp) ;; *) return 1 ;; esac
+    case "$exe" in /*/bin/"$name") ;; *) return 1 ;; esac
+    app="${exe%/bin/*}"
+    [ -f "$root$app/lib/app/$name.cfg" ] && names_our_jar "$root$app/lib/app/$name.cfg" || return 1
+    printf '%s' "$app"
+}
+
+# Does a launcher configuration run our jar? As Uninstall.namesOurJar: the value of app.mainjar or an
+# entry of app.classpath, compared by file name - not the jar's name anywhere in the line: a
+# pandev-myapp.jar.d folder, pandev-myapp.jar.bak or not-pandev-myapp.jar of another program is no proof.
+names_our_jar() {
+    awk '{ sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, "") }
+         /^app\.(mainjar|classpath)=/ {
+             value = $0; sub(/^[^=]*=/, "", value)
+             n = split(value, entries, /[:;]/)
+             for (i = 1; i <= n; i++) {
+                 entry = entries[i]; sub(/^.*[\/\\]/, "", entry); gsub(/^[ \t]+|[ \t]+$/, "", entry)
+                 if (entry == "pandev-myapp.jar") found = 1
+             }
+         }
+         END { exit !found }' "$1" 2>/dev/null
+}
+
+# Device and inode of a file, for telling one root from another (GNU stat, then BSD stat).
+file_id() {
+    stat -Lc %d:%i "$1" 2>/dev/null || stat -L -f %d:%i "$1" 2>/dev/null
+}
+
+# A process of this user that belongs to another system and does not collect this home (review of
+# !163): another root - a distrobox, toolbox, devcontainer or chroot sharing the process table. That
+# system has its own home and its own install; neither uninstall touches it (pandev --uninstall:
+# HomeWatchers). One that collects this home is stopped: toolbox and distrobox share $HOME by default,
+# and left running, it would write ~/.local/share/pandev again right after the removal. It collects this
+# home when its HOME, looked up inside its own root, is this very folder (device and inode: a toolbox
+# home may be /var/home/<user>) - which holds for a watcher without the lock too (before PDM-5182, a file
+# system without locks) and for one waiting for it. A pid in watcher.lock or watcher.pid is no sign: the
+# files outlive an exit and a reboot, and a stale pid may now belong to that system's own process. A root
+# that cannot be read counts as this system's, as in the package's postinst and postrm. Linux only: macOS
+# has no /proc, and nothing is skipped there.
+other_system() {   # other_system <pid>
+    local own root home here
+    [ -d "$PROC_DIR/$1" ] || return 1
+    own="$(file_id /)" || return 1
+    root="$(file_id "$PROC_DIR/$1/root")" || return 1
+    [ "$root" != "$own" ] || return 1
+    # 2>/dev/null before < : an unreadable file must not put a raw bash error into the report
+    home="$(tr '\0' '\n' 2>/dev/null < "$PROC_DIR/$1/environ" | sed -n 's/^HOME=//p' | head -n 1)"
+    here="$(file_id "$HOME")" || here=""
+    case "$home" in
+        /*) [ -n "$here" ] && [ "$(file_id "$PROC_DIR/$1/root$home")" = "$here" ] && return 1 ;;
+    esac
+    return 0
+}
+
+# This user's processes that run such a launcher, by /proc/<pid>/exe (Linux; macOS has no .deb).
+# A zombie has no exe to read; kill -0 skips a process that is already gone; another system's own
+# process is skipped (other_system).
+deb_pids() {
+    local proc exe
+    [ -d "$PROC_DIR" ] || return 0
+    for proc in "$PROC_DIR"/[0-9]*; do
+        [ -O "$proc" ] || continue
+        exe="$(readlink "$proc/exe" 2>/dev/null)" || continue
+        deb_app_of "$exe" >/dev/null || deb_app_of "$exe" "$proc/root" >/dev/null || continue
+        other_system "${proc##*/}" && continue
+        kill -0 "${proc##*/}" 2>/dev/null || continue
+        printf '%s ' "${proc##*/}"
     done
 }
 
@@ -525,6 +621,84 @@ remove_shell_hooks() {
     done
 }
 
+# The real path of $1, links resolved (macOS before 12.3 has no readlink -f).
+real_path() {
+    local p="$1" target dir i=0
+    while [ -L "$p" ] && [ "$i" -lt 40 ]; do
+        target="$(readlink "$p")" || return 1
+        case "$target" in
+            /*) p="$target" ;;
+            *) p="$(dirname "$p")/$target" ;;
+        esac
+        i=$((i + 1))
+    done
+    dir="$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P)" || return 1
+    printf '%s/%s' "$dir" "${p##*/}"
+}
+
+# What to tell about a pandev that stays on PATH, by what that file is (PDM-5157; the program's own
+# uninstall says the same - Uninstall.stillOnPathHint). The .deb's /usr/local/bin/pandev is the
+# package's: a user cannot delete it, and it goes with apt remove. The macOS pkg links it to its
+# folder. "Not installed by these installers" was untrue for both.
+system_package_hint() {
+    local found="$1" real app exec_path links sibling remove
+    real="$(real_path "$found")" || real="$found"
+    app="$(deb_app_of "$real")" || app=""
+    if [ -z "$app" ] && [ -f "$real" ] && [ "$(head -c 2 "$real" 2>/dev/null)" = '#!' ] \
+            && [ "$(wc -c < "$real" 2>/dev/null || echo 99999)" -le 16384 ]; then
+        # the role-choosing wrapper the .deb's postinst writes: it execs a launcher of the app image
+        while read -r exec_path; do
+            app="$(deb_app_of "$exec_path")" && break
+            app=""
+        done <<EOF
+$(sed -nE 's/.*(^|[^[:alnum:]_])exec[[:space:]]+"?(\/[^[:space:]"]+).*/\2/p' "$real" 2>/dev/null)
+EOF
+    fi
+    if [ -n "$app" ]; then
+        remove="sudo rm $found && sudo rm -r $app"
+        if ! command -v dpkg-query &>/dev/null; then
+            printf '%s' "It starts PanDev's .deb program in $app - remove both by hand: $remove"
+        # «желание ok состояние»: установлен и при apt-mark hold («hold ok installed»)
+        elif [ "$(dpkg-query -W -f='${Status}' pandev 2>/dev/null | awk '{print $3}')" = installed ]; then
+            printf '%s' "Installed by the PanDev .deb package - remove it with: sudo apt remove pandev"
+        else
+            printf '%s' "It starts PanDev's .deb program in $app, but dpkg does not list the pandev package - $remove"
+        fi
+        return 0
+    fi
+    app="$(pkg_app_of "$real")" || app=""
+    if [ -n "$app" ]; then
+        links="$found"
+        sibling="$(dirname "$found")/pandev-cli-plugin"
+        if [ "$sibling" != "$found" ] && [ "$(pkg_app_of "$(real_path "$sibling" 2>/dev/null || echo "$sibling")" 2>/dev/null)" = "$app" ]; then
+            links="$links $sibling"
+        fi
+        remove="sudo rm $links && sudo rm -r $app"
+        if ! command -v pkgutil &>/dev/null; then
+            printf '%s' "It starts PanDev's program in $app - remove both by hand: $remove"
+        elif pkgutil --pkg-info io.pandev.cli >/dev/null 2>&1; then
+            printf '%s' "Installed by the PanDev macOS package (io.pandev.cli) - remove it with: $remove && sudo pkgutil --forget io.pandev.cli"
+        else
+            printf '%s' "It starts PanDev's program in $app, but macOS keeps no receipt of the io.pandev.cli package - remove both by hand: $remove"
+        fi
+        return 0
+    fi
+    printf '%s' "It was not installed by these installers; remove it by hand if it is PanDev."
+}
+
+# The macOS pkg's folder behind the real path $1 (bin/pandev or bin/pandev-cli-plugin of it, with the
+# jar in lib/), or nothing. On an Intel Mac the same /usr/local/opt is Homebrew's: a brew keg has no
+# lib/pandev-myapp.jar, and the formulas went above anyway.
+pkg_app_of() {
+    local real="$1" app pkg
+    case "${real##*/}" in pandev|pandev-cli-plugin) ;; *) return 1 ;; esac
+    case "$real" in /*/bin/*) ;; *) return 1 ;; esac
+    app="${real%/bin/*}"
+    pkg="$(cd -P "$PKG_APP_DIR" 2>/dev/null && pwd -P)" || return 1
+    [ "$app" = "$pkg" ] && [ -f "$app/lib/pandev-myapp.jar" ] || return 1
+    printf '%s' "$app"
+}
+
 run_uninstall() {
     local uid pattern had_service had_dashboard had_processes had_brew i round label pid_list
     uid="$(id -u)"
@@ -532,10 +706,11 @@ run_uninstall() {
 
     had_service=0
     if [[ "$OS" == "Darwin" ]]; then
-        if [ -e "$HOME/Library/LaunchAgents/io.pandev.watcher.plist" ]; then
-            had_service=1
-        fi
-    elif [ -e "$HOME/.config/systemd/user/pandev-watcher.service" ]; then
+        service_file="$HOME/Library/LaunchAgents/io.pandev.watcher.plist"
+    else
+        service_file="$HOME/.config/systemd/user/pandev-watcher.service"
+    fi
+    if [ -e "$service_file" ]; then
         had_service=1
     fi
     had_processes=0
@@ -548,7 +723,10 @@ run_uninstall() {
 
     # 1. The service first, so that nothing restarts what is stopped below.
     stop_team_watcher
-    if [ "$had_service" = 1 ]; then
+    # по факту (Грабли №11): файл службы действительно ушёл
+    if [ -e "$service_file" ]; then
+        report_fail "The background service file is still here: $service_file" "Delete it: rm \"$service_file\""
+    elif [ "$had_service" = 1 ]; then
         report_ok "Background service removed"
     fi
     # the closed npx pandev's login service too: it would bring its daemon back
@@ -659,7 +837,7 @@ run_uninstall() {
                 # the closed npx edition (npm i -g pandev): PanDev too, and only npm removes it
                 report_fail "The closed npx pandev is still installed globally: \`pandev\` here is $found_pandev" "npm installed it - remove it with  npm uninstall -g pandev" ;;
             *)
-                report_fail "A pandev command is still on PATH: $found_pandev" "It was not installed by these installers; remove it by hand if it is PanDev." ;;
+                report_fail "A pandev command is still on PATH: $found_pandev" "$(system_package_hint "$found_pandev")" ;;
         esac
     fi
 
@@ -1085,7 +1263,7 @@ on_exit() {
     if [ "$PHASE" = "replacing" ] || { [ "$PHASE" = "prepare" ] && [ "$RECOVERED" != 0 ]; }; then
         # Putting the previous version back takes seconds and must not be cut short. INT and HUP
         # are ignored; TERM only sets a flag — an ignored TERM would be inherited by the watcher
-        # that --install starts, and `pkill` (stop_team_watcher) could never stop it again.
+        # that --install starts, and `kill` (stop_team_watcher) could never stop it again.
         trap '' INT HUP
         trap 'ROLLBACK_SIGNALLED=1' TERM
         echo ""

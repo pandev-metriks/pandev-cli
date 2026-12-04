@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Security issue — anything touching your data
-    url: https://github.com/pandev-metriks/pandev-cli/security/advisories/new
-    about: Outbound network activity, prompt text leaking, file permissions. Please do not use a public issue.
-  - name: Verify the privacy claim yourself
+  - name: Security issue — token, updates, data leaving your machine
+    url: https://github.com/pandev-metriks/pandev-cli/blob/main/SECURITY.md
+    about: Email admin@pandev.io — please do not use a public issue for these.
+  - name: Documentation — install, updates, troubleshooting
+    url: https://pandev-metrics.com/docs/setup/cli/overview
+    about: Step-by-step guides for macOS, Linux and Windows.
+  - name: Check that a file is PanDev's
     url: https://github.com/pandev-metriks/pandev-cli/blob/main/docs/VERIFY.md
-    about: How to confirm the tool sends nothing, without reading the source.
-  - name: Team and company analytics
-    url: https://pandev.io
-    about: This CLI is single-player by design. Cross-team reporting is a different product.
+    about: pandev verify and the signed update manifests.

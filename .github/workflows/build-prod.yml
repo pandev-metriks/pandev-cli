@@ -16,7 +16,6 @@
 #
 # Secrets:
 #   GITLAB_TOKEN   — read_repository project access token for the source repo
-#   NPM_TOKEN      — (not used here yet; prod npm channel is off)
 #   TAP_PUSH_TOKEN — write token for the legacy tap (transition only)
 # =============================================================================
 name: Production Release
@@ -62,16 +61,16 @@ jobs:
           if [ -n "$SRC_SHA" ]; then git checkout --quiet "$SRC_SHA"; fi
           git log -1 --oneline
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
-
+      # Версия — разбором pom.xml, как в ci/release_dispatch.py, без Maven и сети. Прежний
+      # `mvn help:evaluate` с cache: maven первым на Linux доходил до ключа кэша нового pom.xml и
+      # сохранял под ним почти пустой репозиторий (только help-плагин): сборка Linux брала его как
+      # попадание, качала всё заново и полного кэша уже не сохраняла, и каждая бета с новой версией
+      # зависела от Maven Central (бета 2.5.35, gl-29098, упала на нём). Без кэша этот джоб сам
+      # ходил бы в Central при каждом запуске.
       - name: Read project.version
         id: read
         run: |
-          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout | tr -d '[:space:]')
+          VERSION=$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("pom.xml").getroot().find("{http://maven.apache.org/POM/4.0.0}version").text.strip())')
           if [ -z "$VERSION" ]; then
             echo "::error::Failed to read project.version from pom.xml"
             exit 1
@@ -205,50 +204,33 @@ jobs:
           # - вотчер и MCP-заглушка (--watcher, --mcp-server) живут сутками и историю журналов
           #   не читают: 320 МБ. Без потолка JVM берёт четверть ОЗУ и держит её — на 545 МБ
           #   журналов процесс сидел на 1.6 ГБ RSS при 32 МБ живых данных;
-          # - всё остальное — команды (cost и прочие) и демон дашборда (dashboard --serve) —
-          #   разбирает историю журналов, и живая куча холодного разбора растёт на ~70 МБ с
-          #   каждым ГБ: под 320 МБ cost на 5 ГБ падал по OOM с пустым выводом, 1 ГБ кончается
-          #   около 10 ГБ. Им четверть ОЗУ: потолок растёт с машиной, а Serial GC с FreeRatio
-          #   держит кучу у живых данных, а не у потолка.
+          # - всё остальное — короткие команды (login, status, update): четверть ОЗУ — потолок растёт
+          #   с машиной, а Serial GC с FreeRatio держит кучу у живых данных, а не у потолка;
           # - вотчеру и MCP ещё и начальная куча 16 МБ (PDM-5115): Serial не отдаёт память ниже
           #   начальной, а по умолчанию она min(1/64 ОЗУ, потолок) — 256 МБ на 16 ГБ, и вотчер
           #   после первой активности так и сидел на ~210 МБ RSS при ~15 МБ живых данных;
-          # - демону дашборда (PDM-5183) — начальная куча 128 МБ, -XX:-ShrinkHeapInSteps и запас
-          #   25 % после сборки мусора: он живёт сутками и после каждой сборки страницы делает
-          #   полную сборку мусора. С кучей по умолчанию она не сжималась ниже 1/64 ОЗУ (256 МБ на
-          #   16 ГБ, 512 на 32 ГБ), а Serial растягивал сжатие на четыре полные сборки подряд: демон
-          #   сидел на ~340–430 МБ RSS на 1.7 ГБ журналов и ~600–760 на 5 ГБ. Цена — куча заново
-          #   растёт под каждую сборку страницы: на 1.7 ГБ журналов пересборка страницы на 0–0.15 с
-          #   дольше, на 5 ГБ /rebuild и пересборка страницы на 0.15–0.3 с (+8–15 %), старт как раньше.
-          #   Запас 25 %, а не 10: полных сборок мусора в этом росте почти вдвое меньше (на 5 ГБ ~30
-          #   против ~55 за прогон, паузы — как у кучи по умолчанию). Пол 128 МБ, а не 16: с 16 МБ куча
-          #   росла бы с нуля, и пересборка страницы шла бы ещё на 0.4–0.8 с дольше;
-          # - на Linux вотчеру и демону — -XX:TrimNativeHeapInterval (PDM-5156, PDM-5183): glibc не
-          #   отдаёт системе освобождённую нативную память — у вотчера ~20 МБ после активности, у
-          #   демона 40–120 МБ после сборки страницы. Раз в минуту JVM возвращает её сама. Перед ним
-          #   -XX:+UnlockExperimentalVMOptions: до JDK 21.0.3 флаг экспериментальный, и без
+          # - на Linux вотчеру — -XX:TrimNativeHeapInterval (PDM-5156): glibc не отдаёт системе
+          #   освобождённую нативную память — у вотчера ~20 МБ после активности. Раз в минуту JVM
+          #   возвращает её сама. Перед ним -XX:+UnlockExperimentalVMOptions: до JDK 21.0.3 флаг
+          #   экспериментальный, и без
           #   разблокировки JVM не стартует. На macOS и Windows JVM так не умеет и с флагом печатает
           #   предупреждение в stdout — там его нет;
           # - -XX:-UsePerfData у всех ролей (PDM-5115): иначе JVM 20 раз в секунду обновляет
           #   счётчики для jstat — 20 из 34 пробуждений вотчера в простое. jps процесс больше не
           #   видит; jcmd <pid> и jstack работают, как работали.
           # Роли вотчера и MCP — те же у лаунчеров Windows (src/main/jpackage) и .deb, у вотчера .deb
-          # и возврат памяти. Роли демона там нет: pandev.exe на Windows и главный лаунчер .deb одни
-          # на команды и демона. Сторож — MemoryBudgetTest; что JVM демона с этими флагами стартует,
-          # проверяет ci/smoke/daemon-start.sh на артефакте. Переопределяется снаружи целиком:
+          # и возврат памяти. Сторож — MemoryBudgetTest. Переопределяется снаружи целиком:
           # PANDEV_JVM="-Xmx2g" pandev ...
           case "${1:-} ${2:-}" in
             "--watcher "*) PANDEV_ROLE=watcher ;;
             "--mcp-server "*) PANDEV_ROLE=mcp ;;
-            "dashboard --serve") PANDEV_ROLE=daemon ;;
             *) PANDEV_ROLE=command ;;
           esac
           case "$PANDEV_ROLE" in
             watcher|mcp) PANDEV_HEAP="-Xms16m -Xmx320m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=25" ;;
-            daemon) PANDEV_HEAP="-Xms128m -XX:MaxRAMPercentage=25 -XX:-ShrinkHeapInSteps -XX:MinHeapFreeRatio=25 -XX:MaxHeapFreeRatio=25" ;;
             *) PANDEV_HEAP="-XX:MaxRAMPercentage=25 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=25" ;;
           esac
-          if [ "$PANDEV_ROLE" = watcher ] || [ "$PANDEV_ROLE" = daemon ]; then
+          if [ "$PANDEV_ROLE" = watcher ]; then
             if [ "$(uname -s)" = Linux ]; then
               PANDEV_HEAP="$PANDEV_HEAP -XX:+UnlockExperimentalVMOptions -XX:TrimNativeHeapInterval=60000"
             fi
@@ -265,8 +247,8 @@ jobs:
         run: |
           MODS=$(jdeps --ignore-missing-deps --print-module-deps target/*.jar)
           # jdeps видит только статические ссылки. jdk.unsupported (sun.misc.Unsafe)
-          # Gson грузит рефлексией: без модуля кэш разбора не читался ни разу, и
-          # каждый cost разбирал всю историю заново — 20 с вместо 2 на 1.7 ГБ журналов.
+          # Gson грузит рефлексией (классы без конструктора по умолчанию): в 2.5.7–2.5.19
+          # без него кэш разбора отчёта не читался ни разу (Грабли №1).
           MODS="$MODS,jdk.crypto.ec,java.net.http,java.logging,java.xml,jdk.unsupported"
 
           # --generate-cds-archive кладёт в рантайм архив классов JDK: холодный старт
@@ -283,10 +265,10 @@ jobs:
 
       - name: Create tar.gz
         run: |
-          # Имя ОС в имени архива — по семейству раннера, а не по точному ярлыку: формула, установщики
-          # и npm ждут ровно macOS и Linux. Замена по ярлыку ломалась при каждой смене раннера (macos-14
+          # Имя ОС в имени архива — по семейству раннера, а не по точному ярлыку: формула и установщики
+          # ждут ровно macOS и Linux. Замена по ярлыку ломалась при каждой смене раннера (macos-14
           # GitHub снял 02.11.2026), а sed 's/macos-15/macOS/' задел бы и macos-15-intel — архив Intel
-          # назывался бы macOS-intel_amd64, и формула с npm потеряли бы Intel.
+          # назывался бы macOS-intel_amd64, и формула потеряла бы Intel.
           case "${{ matrix.os }}" in
             macos-*) OS_NAME=macOS ;;
             ubuntu-*) OS_NAME=Linux ;;
@@ -299,13 +281,13 @@ jobs:
 
       # The unit tests above ran on the runner's full JDK; clients get the
       # stripped jlink runtime from this very tarball. Unpack the artifact and
-      # prove it works on ITS OWN runtime: launch both surfaces and verify
+      # prove it works on ITS OWN runtime: launch it and verify
       # every module jdeps demands is really bundled.
       - name: Smoke-test artifact on its bundled runtime
         run: |
           mkdir smoke && tar -xzf "$ASSET" -C smoke
           # Версия обязана быть в манифесте (PDM-5132): без Implementation-Version сборка считает себя
-          # сборкой из исходников и уходит на порты 4986–4995, а служба и открывашка ждут релиз на 4976.
+          # сборкой из исходников, и `pandev update` с `pandev status` не знают её версии.
           VER_OUT=$(smoke/runtime/bin/java -jar smoke/lib/pandev-myapp.jar --version)
           echo "$VER_OUT"
           echo "$VER_OUT" | grep -qF "v$VERSION" || { echo "::error::--version does not print v$VERSION: the jar carries no Implementation-Version"; exit 1; }
@@ -313,7 +295,6 @@ jobs:
           # молча потерянный архив вернул бы старт без него, и никто бы не заметил.
           smoke/runtime/bin/java -Xshare:on -jar smoke/lib/pandev-myapp.jar --version >/dev/null
           smoke/runtime/bin/java -jar smoke/lib/pandev-myapp.jar help >/dev/null
-          PANDEV_B2C=1 HOME="$(mktemp -d)" smoke/runtime/bin/java -jar smoke/lib/pandev-myapp.jar --version >/dev/null
           REQ=$(jdeps --ignore-missing-deps --print-module-deps target/pandev-myapp.jar | tr ',' '\n')
           HAVE=$(smoke/runtime/bin/java --list-modules | sed 's/@.*//')
           MISSING=0
@@ -326,24 +307,11 @@ jobs:
           [ "$MISSING" -eq 0 ] && echo "Runtime smoke OK: binary runs, all $(echo "$REQ" | wc -l | tr -d ' ') required modules bundled."
           exit $MISSING
 
-      # Смоук выше доказывает, что бинарь запускается и рантайм укомплектован.
-      # Этот — что продукт СЧИТАЕТ: синтетический журнал с известным расходом
-      # прогоняется через cost --json и сверяется по числам. Ловит потерянный
-      # ридер, съехавший прайслист и падения на реальном пути исполнения.
-      - name: E2E — cost on a synthetic log
-        run: sh ci/smoke/e2e-cost.sh smoke/runtime/bin/java -jar smoke/lib/pandev-myapp.jar
-
-      # Демон дашборда артефакта (PDM-5183): лаунчер даёт роли dashboard --serve свои флаги — начальную
-      # кучу, сжатие сразу, на Linux возврат нативной памяти. Юнит-тесты видят только текст лаунчера, а
-      # JVM с опечаткой во флагах не стартует вовсе: автостарт npx-канала перестал бы подниматься у всех.
-      # Поднимаем демона тем же лаунчером, что и шим автостарта, в отдельном доме, ждём /healthz, гасим.
-      - name: Smoke — dashboard daemon starts
-        run: sh ci/smoke/daemon-start.sh smoke/bin/pandev
-
       # Вотчер в покое на синтетическом доме с большой историей (PDM-5126): проверки журналов Claude,
       # запуски sqlite3 и git, чтения файлов, CPU и RSS — в бюджете. Вотчер тот, что уедет клиентам:
-      # лаунчер и рантайм этого артефакта. Локально — только в контейнере: вотчер смоука убил бы
-      # настоящий (общий /tmp/pandev_watcher.pid), поэтому при живом вотчере смоук не стартует.
+      # лаунчер и рантайм этого артефакта. Локально — только в контейнере: вотчер смоука погасил бы
+      # настоящий вотчер прежней версии (его pid — в общем /tmp/pandev_watcher.pid), поэтому при живом
+      # вотчере смоук не стартует.
       - name: Smoke — watcher at rest
         run: python3 ci/smoke/watcher-idle.py smoke/bin/pandev --watcher
 
@@ -430,12 +398,6 @@ jobs:
           }
           Write-Host ("Runtime smoke OK: launcher runs, all " + $req.Count + " required modules bundled.")
 
-      # Тот же сквозной расчёт, что на POSIX, но на app-image: у Windows своя
-      # сборка, свой список модулей в pom и своя раскладка путей.
-      - name: E2E — cost on a synthetic log
-        shell: pwsh
-        run: ./ci/smoke/e2e-cost.ps1 'target\installer\pandev\pandev.exe'
-
       # Вотчер в покое (PDM-5126): тот же смоук, что на POSIX, на лаунчере вотчера app-image.
       - name: Smoke — watcher at rest
         shell: pwsh
@@ -444,7 +406,7 @@ jobs:
       # Подпись настоящим сертификатом PanDev от SSL.com (PDM-5088). Ключ живёт
       # в облаке SSL.com: eSigner CKA кладёт сертификат в CurrentUser\My, и
       # signtool подписывает через него с меткой времени. Подписывается только
-      # MSIX — одна подпись eSigner на сборку. Стоит после смоуков и E2E: они
+      # MSIX — одна подпись eSigner на сборку. Стоит после смоуков: они
       # проверяют app-image, от подписи не зависят, и упади они — подпись не
       # потрачена. Секреты — только через env: логи этого репозитория публичны.
       - name: Load the code signing certificate (eSigner CKA)
@@ -487,50 +449,6 @@ jobs:
           name: prod-windows-latest-amd64
           path: ${{ env.ASSET }}
 
-      # Портативный архив для npm-канала: тот же app-image, что уходит в MSIX,
-      # только без установщика. Без него npx на Windows не работает, а продукт
-      # обязан ставиться одинаково на всех платформах.
-      - name: Package portable zip for npm
-        shell: pwsh
-        run: |
-          $img = 'target\installer\pandev'
-          if (-not (Test-Path "$img\pandev.exe")) { throw 'app-image not found at ' + $img }
-
-          # sqlite3.exe обязан ехать внутри пакета. Windows его не поставляет, а
-          # базы ZCode и opencode читаются через него: без него единственный
-          # источник данных отключается молча и продукт выглядит сломанным.
-          # MSIX-сборка уже скачала его в свой staging — переиспользуем тот же
-          # файл, а если его там нет, тянем с sqlite.org.
-          $sq = Get-ChildItem -Path 'target' -Filter 'sqlite3.exe' -Recurse -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-          if ($sq) {
-            Copy-Item $sq.FullName -Destination "$img\sqlite3.exe" -Force
-            Write-Host "sqlite3.exe taken from $($sq.FullName)"
-          } else {
-            $ver = '3500400'; $year = '2026'
-            $url = "https://www.sqlite.org/$year/sqlite-tools-win-x64-$ver.zip"
-            $tmp = Join-Path $env:RUNNER_TEMP 'sqlite-tools.zip'
-            Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing
-            Expand-Archive -Path $tmp -DestinationPath (Join-Path $env:RUNNER_TEMP 'sqlite') -Force
-            $dl = Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'sqlite') -Filter 'sqlite3.exe' -Recurse |
-                  Select-Object -First 1
-            if (-not $dl) { throw 'sqlite3.exe not found in sqlite-tools zip' }
-            Copy-Item $dl.FullName -Destination "$img\sqlite3.exe" -Force
-            Write-Host "sqlite3.exe downloaded from $url"
-          }
-          if (-not (Test-Path "$img\sqlite3.exe")) { throw 'sqlite3.exe missing from app-image' }
-
-          $zipName = "pandev-cli-plugin_${env:VERSION}_Windows_amd64_portable.zip"
-          Compress-Archive -Path "$img\*" -DestinationPath $zipName -Force
-          Write-Host "Built $zipName ($((Get-Item $zipName).Length) bytes)"
-          "PORTABLE=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: prod-windows-latest-amd64-portable
-          path: ${{ env.PORTABLE }}
-
-
   publish:
     name: Publish Production Release
     needs: [version, build, build-windows]
@@ -564,8 +482,11 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      # shell: bash — это -eo pipefail: без него `sha256sum <пропавший архив> | awk` давал пустую
+      # сумму, и формула вышла бы с ней, а не упала здесь.
       - name: Compute SHA256 for each asset
         id: sha
+        shell: bash
         run: |
           cd release-assets
           ls -la
@@ -685,43 +606,3 @@ jobs:
           fi
           git commit -m "Update to v${VERSION} (served from pandev-cli releases)"
           git push origin main
-
-  # ===========================================================================
-  # npm: prod release moves the public `latest` dist-tag, so plain
-  # `npx pandev` installs the stable version. If the version was already
-  # published by a beta run, repack skips publishing (npm versions are
-  # immutable) and only the dist-tag moves; a version that never went through
-  # beta is published here with --tag latest directly.
-  # ===========================================================================
-  npm-latest:
-    name: Publish npm latest (npx pandev)
-    needs: [version, build, build-windows, publish]
-    runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - name: Checkout source from GitLab
-        env:
-          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
-        run: |
-          git clone --depth 100 --branch "$SRC_REF" "https://oauth2:${GITLAB_TOKEN}@${GITLAB_REPO}" .
-          if [ -n "$SRC_SHA" ]; then git checkout --quiet "$SRC_SHA"; fi
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-          merge-multiple: true
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          registry-url: 'https://registry.npmjs.org'
-
-      - name: Publish (if unpublished) and move dist-tag latest
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          node release/npm/repack.mjs --version "$VERSION" --assets release-assets --tag latest
-          for p in pandev @pandev_metrics/cli-darwin-arm64 @pandev_metrics/cli-darwin-x64 @pandev_metrics/cli-linux-x64; do
-            npm dist-tag add "$p@$VERSION" latest
-          done

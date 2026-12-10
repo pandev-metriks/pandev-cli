@@ -8,13 +8,13 @@
 # Never edit the rendered copies by hand: the next release overwrites them.
 #
 # Tokens replaced by CI (do NOT pre-fill):
-#   2.5.28           semantic version, e.g. 2.5.0
-#   v2.5.28               release tag hosting the assets, e.g. v2.5.0
-#   acd5114247b3f9215a4570b2dbda7be1ee443654db76a3cc6409ee23ff05b5c2 / af81a0ef2f98aee391a8bbad4ffa6beadae2da7f5a5f6a7bb0809aaeec951860 / ce59159401a86f1aafda8267614d4876ac11eda1e6b291d2247ced847145e54a  asset checksums
+#   2.5.42           semantic version, e.g. 2.5.0
+#   v2.5.42               release tag hosting the assets, e.g. v2.5.0
+#   865784b7a4ae0f450c7df7ce7cf8816565cefee6fe977dbb930ba7864a1605ad / 2da57aa351f1df03ec3d117eccfaecac59ad1ba294902e6be8d4485dca1b39ee / c5525bfb07431ceea167e080367f008b21b6b9ed44df9651cf307204dd422ff7  asset checksums
 class PandevCliPlugin < Formula
   desc "PanDev Metrics CLI"
   homepage "https://github.com/pandev-metriks/pandev-cli"
-  version "2.5.28"
+  version "2.5.42"
 
   # No dependencies, on purpose. Homebrew upgrades every outdated dependency of a formula it
   # installs (a dependency counts as installed only at its latest version) and then their
@@ -24,17 +24,17 @@ class PandevCliPlugin < Formula
 
   on_macos do
     if Hardware::CPU.intel?
-      url "https://github.com/pandev-metriks/pandev-cli/releases/download/v2.5.28/pandev-cli-plugin_2.5.28_macOS_amd64.tar.gz"
-      sha256 "acd5114247b3f9215a4570b2dbda7be1ee443654db76a3cc6409ee23ff05b5c2"
+      url "https://github.com/pandev-metriks/pandev-cli/releases/download/v2.5.42/pandev-cli-plugin_2.5.42_macOS_amd64.tar.gz"
+      sha256 "865784b7a4ae0f450c7df7ce7cf8816565cefee6fe977dbb930ba7864a1605ad"
     else
-      url "https://github.com/pandev-metriks/pandev-cli/releases/download/v2.5.28/pandev-cli-plugin_2.5.28_macOS_arm64.tar.gz"
-      sha256 "af81a0ef2f98aee391a8bbad4ffa6beadae2da7f5a5f6a7bb0809aaeec951860"
+      url "https://github.com/pandev-metriks/pandev-cli/releases/download/v2.5.42/pandev-cli-plugin_2.5.42_macOS_arm64.tar.gz"
+      sha256 "2da57aa351f1df03ec3d117eccfaecac59ad1ba294902e6be8d4485dca1b39ee"
     end
   end
 
   on_linux do
-    url "https://github.com/pandev-metriks/pandev-cli/releases/download/v2.5.28/pandev-cli-plugin_2.5.28_Linux_amd64.tar.gz"
-    sha256 "ce59159401a86f1aafda8267614d4876ac11eda1e6b291d2247ced847145e54a"
+    url "https://github.com/pandev-metriks/pandev-cli/releases/download/v2.5.42/pandev-cli-plugin_2.5.42_Linux_amd64.tar.gz"
+    sha256 "c5525bfb07431ceea167e080367f008b21b6b9ed44df9651cf307204dd422ff7"
   end
 
   # No `conflicts_with "pandev-cli-plugin-beta"`: to check it, brew loads the beta formula,

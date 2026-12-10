@@ -18,8 +18,10 @@
       4. Invoke install-pandev.ps1 from the extracted bundle. That script
          checks the signature, carries an install signed by the old test
          certificate over to the new package, and runs Add-AppxPackage.
-         No administrator: releases are signed by PanDev's SSL.com
-         certificate (PDM-5088).
+         No administrator for prod: it is signed by PanDev's SSL.com
+         certificate (PDM-5088). A beta is signed by the PanDev beta
+         certificate: an administrator trusts it once per computer, and
+         install-pandev.ps1 prints the command when it is not trusted yet.
 
     Source-of-truth lives in release/install-experimental.ps1 of the GitLab
     repository pandev-metrics-cli. Both release CI workflows render it on
@@ -29,9 +31,9 @@
     copies - the install logic itself is channel-agnostic.
 
     Tokens replaced by the publish step (do NOT pre-fill them here):
-      2.5.28               - semantic version, e.g. 2.5.0
-      v2.5.28                   - release tag hosting the assets, e.g. v2.5.0-beta
-      74f767cd26f4a6c16561ccad9a16bd42d05b29e06a7cb01de011a2904a2155b0  - checksum of the Windows .zip asset
+      2.5.42               - semantic version, e.g. 2.5.0
+      v2.5.42                   - release tag hosting the assets, e.g. v2.5.0-beta
+      9227603d6b01b5b674e42efeb682cc0416567bba0c642d5ad97ae3f7fac45ab6  - checksum of the Windows .zip asset
       pandev-metriks/pandev-cli                  - repo whose GitHub release hosts the .zip
       Stable               - display label: Beta or Stable
 
@@ -83,6 +85,126 @@ $PandevInstallOutcome = @{ Code = 1 }
     }
 
     # -----------------------------------------------------------------------
+    # What the closed npx pandev and its cost report left behind (PDM-5805):
+    # the sign-in entry that started the dashboard daemon at every sign-in, the
+    # program copy it ran from, its restart loop, and the report data -
+    # pandev-cost.html holds prompt texts. All of it is outside the MSIX package,
+    # and AppData is out of the package's reach (writes from inside it go to the
+    # package's private copy), so the program cannot remove the entry and the
+    # copy itself: this script does, at every install (an update runs it with
+    # -From) and at -Uninstall. Only the names npx pandev and the report wrote
+    # (the same list as NpxLeftovers in the program) - not whole folders.
+    # autostart.off stays, and is written if npx pandev was here: by it older
+    # versions (npm i -g pandev, npx pandev@<old>) never set the entry up again.
+    # -----------------------------------------------------------------------
+    function Remove-NpxLeftovers {
+        $out = New-Object System.Collections.ArrayList
+        # user.home of Java and of npx pandev = USERPROFILE, as in WindowsPaths.currentUserHome():
+        # Windows PowerShell's $HOME is HOMEDRIVE+HOMEPATH, elsewhere on a machine with an AD home folder.
+        $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+        $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
+        $copies = Join-Path $env:LOCALAPPDATA 'pandev\app'
+        $entries = @((Join-Path $startup 'pandev-dashboard-open.vbs'), (Join-Path $startup 'pandev-dashboard.vbs'))
+        $hadEntry = @($entries | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0
+        foreach ($entry in $entries) {
+            Remove-Item -LiteralPath $entry -Force -ErrorAction SilentlyContinue
+        }
+        # Its processes: the cmd.exe restart loop on b2c-dashboard.cmd first (it brings the daemon
+        # back in 5 s), then the daemon - pandev.exe from the copy or with 'dashboard --serve'.
+        # WMI gives the command lines; without it the path tells the daemon: the copy, or the npm
+        # package in the npx cache (the npx cache alone is no sign: agents' MCP servers run from it).
+        $lines = @{}
+        # A broken WMI must not hold the update task: without command lines the path still tells the daemon.
+        foreach ($row in @(Get-CimInstance Win32_Process -OperationTimeoutSec 30 -ErrorAction SilentlyContinue)) {
+            $lines[[int]$row.ProcessId] = [string]$row.CommandLine
+        }
+        $npx = @(Get-Process -Name 'cmd', 'pandev' -ErrorAction SilentlyContinue | Where-Object {
+            $line = $lines[[int]$_.Id]
+            $path = try { [string]$_.Path } catch { '' }
+            ($line -and ($line -match 'b2c-dashboard' -or $line -match 'dashboard\s+--serve')) -or
+                ($path -and ($path.StartsWith($copies, [StringComparison]::OrdinalIgnoreCase) -or
+                    $path -match '\\node_modules\\@pandev_metrics\\'))
+        } | Sort-Object { if ($_.ProcessName -eq 'cmd') { 0 } else { 1 } })
+        foreach ($proc in $npx) {
+            $null = cmd.exe /c "taskkill /F /T /PID $($proc.Id) >nul 2>&1"
+        }
+        if ($npx.Count -gt 0) {
+            Start-Sleep -Seconds 2
+        }
+        if ($hadEntry) {
+            if (@($entries | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+                [void]$out.Add(@{ Ok = $false; Text = "Sign-in entry of the closed npx pandev is still in $startup"; Fix = 'Delete pandev-dashboard*.vbs there.' })
+            } else {
+                [void]$out.Add(@{ Ok = $true; Text = 'Sign-in entry of the closed npx pandev removed' })
+            }
+        }
+        $config = Join-Path $userHome '.config\pandev'
+        $dot = Join-Path $userHome '.pandev'
+        $channelNames = @('b2c-dashboard.sh', 'b2c-dashboard-open.sh', 'b2c-dashboard.cmd', 'b2c-dashboard-open.cmd',
+            'b2c-dashboard.vbs', 'b2c-dashboard-open.vbs', 'b2c-dashboard.log', 'b2c.firstrun', 'b2c.present',
+            'autostart.unavailable')
+        # A sign-in entry that could not go (a lock, an antivirus) still calls the shim at every login:
+        # a missing shim is a wscript error window then, a silenced one is not - as NpxLeftovers does.
+        if (@($entries | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+            $shims = @('b2c-dashboard.cmd', 'b2c-dashboard-open.cmd', 'b2c-dashboard.vbs', 'b2c-dashboard-open.vbs')
+            $channelNames = @($channelNames | Where-Object { $shims -notcontains $_ })
+            foreach ($shim in @('b2c-dashboard.cmd', 'b2c-dashboard-open.cmd')) {
+                $shimPath = Join-Path $config $shim
+                if (Test-Path -LiteralPath $shimPath) {
+                    try {
+                        [IO.File]::WriteAllText($shimPath, "@exit /b 127`r`n", [Text.Encoding]::ASCII)
+                    } catch {
+                        [void]$out.Add(@{ Ok = $false; Text = "Could not silence $shimPath"; Fix = 'Delete pandev-dashboard*.vbs in Startup, then this file.' })
+                    }
+                }
+            }
+        }
+        $dataNames = @('dashboard.token', 'budget.json', 'budget.state.json', 'cache', 'claude-workspace',
+            'codex-catalog.json', 'codex-workspace', 'gemini-no-tools.toml', 'gemini-workspace', 'opencode-workspace',
+            'zcode-workspace')
+        $channelFiles = @($channelNames | ForEach-Object { Join-Path $config $_ }) + @((Join-Path $userHome 'pandev-open.html'))
+        $dataFiles = @($dataNames | ForEach-Object { Join-Path $config $_ }) +
+            @('profile-cache.json', 'profile-domains.json', 'profile-portrait.json', 'profile.html' | ForEach-Object { Join-Path $dot $_ }) +
+            @((Join-Path $userHome 'pandev-cost.html'))
+        $hadChannel = $hadEntry -or (Test-Path -LiteralPath $copies) -or
+            (@($channelFiles | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0)
+        $groups = [ordered]@{}
+        $groups['Program copy of the closed npx pandev removed'] = @($copies)
+        $groups['Files of the closed npx pandev removed'] = $channelFiles
+        $groups['Data of the closed cost report removed (caches, budgets, pandev-cost.html)'] = $dataFiles
+        foreach ($what in @($groups.Keys)) {
+            $found = @($groups[$what] | Where-Object { Test-Path -LiteralPath $_ })
+            if ($found.Count -eq 0) {
+                continue
+            }
+            foreach ($path in $found) {
+                Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            $left = @($found | Where-Object { Test-Path -LiteralPath $_ })
+            if ($left.Count -gt 0) {
+                [void]$out.Add(@{ Ok = $false; Text = "$what - could not remove $($left -join ', ')"; Fix = 'Delete it by hand.' })
+            } else {
+                [void]$out.Add(@{ Ok = $true; Text = $what })
+            }
+        }
+        if ($hadChannel -and -not (Test-Path -LiteralPath (Join-Path $config 'autostart.off'))) {
+            New-Item -ItemType Directory -Force -Path $config | Out-Null
+            Set-Content -LiteralPath (Join-Path $config 'autostart.off') -Value ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+        }
+        foreach ($dir in @($dot)) {
+            if ((Test-Path -LiteralPath $dir) -and @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+            }
+        }
+        # LOCALAPPDATA\pandev itself, once the copies are gone and nothing else is there
+        $root = Split-Path $copies -Parent
+        if ((Test-Path -LiteralPath $root) -and @(Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+            Remove-Item -LiteralPath $root -Force -ErrorAction SilentlyContinue
+        }
+        return ,$out
+    }
+
+    # -----------------------------------------------------------------------
     # Uninstall. MSIX never runs our code on removal, and old versions' own
     # `pandev uninstall-hooks` stripped only the hooks, leaving the watcher
     # running. This script is always the current one, so it removes PanDev of
@@ -123,29 +245,6 @@ $PandevInstallOutcome = @{ Code = 1 }
         Write-Host "Removing PanDev from this Windows account..." -ForegroundColor Cyan
         Write-Host ""
 
-        # npx pandev is a SEPARATE PRODUCT: its own install command, its own uninstall
-        # (PDM-4862). This script removes the team edition and leaves the npx edition running,
-        # with its autostart, its program copy and its data. Any trace means it lives here.
-        $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
-        $npxCopy = Join-Path $env:LOCALAPPDATA 'pandev'
-        $npxMarks = @(
-            (Join-Path $startup 'pandev-dashboard.vbs'),
-            (Join-Path $startup 'pandev-dashboard-open.vbs'),
-            (Join-Path $HOME '.config\pandev\b2c-dashboard.cmd'),
-            (Join-Path $HOME '.config\pandev\b2c.firstrun'),
-            (Join-Path $HOME '.config\pandev\b2c.present'),
-            (Join-Path $HOME '.config\pandev\autostart.off'),
-            (Join-Path $npxCopy 'app')
-        )
-        # Whoever never took the autostart still has b2c.present, written by every npx run. The
-        # global package counts too: only npm removes it. npx's cache (npm-cache\_npx) is no
-        # sign: any `npx pandev` creates it, `npx pandev uninstall` too, and npm never clears it.
-        # Through cmd: npm is npm.cmd, and its stderr must not turn into an error.
-        $npxPackage = $false
-        if (Get-Command npm -ErrorAction SilentlyContinue) {
-            $null = cmd.exe /c "npm ls -g --depth=0 pandev >nul 2>&1"
-            $npxPackage = ($LASTEXITCODE -eq 0)
-        }
         # 0. An update being installed right now (PDM-5483): its Task Scheduler task would put the
         #    package back and start the watcher after this. Waited for, up to 3 minutes - it holds
         #    update-apply.lock in the package's LocalState while it installs. Then the task itself, if
@@ -212,35 +311,24 @@ $PandevInstallOutcome = @{ Code = 1 }
             }
         }
 
-        $npxTraces = (@($npxMarks | Where-Object { $_ -and (Test-Path -LiteralPath $_) }).Count -gt 0)
-        $npxStays = $npxPackage -or $npxTraces
-        # only the global package: npx pandev uninstall would leave it, only npm removes it
-        $npxNote = if ($npxTraces) { 'npx pandev stays - it is a separate product: remove it with  npx pandev uninstall' } `
-                   else { 'npx pandev stays - it is installed globally (npm i -g pandev): remove it with  npm uninstall -g pandev' }
+        # The closed npx pandev first: its restart loop would bring its daemon back while ours stop.
+        try {
+            foreach ($result in (Remove-NpxLeftovers)) {
+                if ($result.Ok) { Write-Removed $result.Text } else { Write-Left $result.Text $result.Fix }
+            }
+        } catch {
+            Write-Left "The leftovers of the closed npx pandev were not removed: $($_.Exception.Message)" 'Run this again.'
+        }
+        $npxHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+        if (Test-Path -LiteralPath (Join-Path $npxHome '.config\pandev\autostart.off')) {
+            Write-Note 'Kept .config\pandev\autostart.off: older npx pandev versions read it and do not set up their sign-in entry again.'
+        }
 
-        # 1. Everything of OURS that runs. The npx dashboard runs pandev.exe too - out of its
-        #    private copy, with 'dashboard --serve' on the command line - and its restart loop
-        #    is a cmd.exe on b2c-dashboard.cmd. Both are told apart and left alone. taskkill
-        #    through cmd: its "not found" on stderr must not turn into an error here.
-        #    The list comes from Get-Process, which always works; WMI is asked only for the
-        #    command lines that tell npx apart. With WMI unavailable the path alone does it,
-        #    so the watcher is stopped either way.
+        # 1. Everything that runs. taskkill through cmd: its "not found" on stderr must not turn
+        #    into an error here.
         $images = @('pandev-watcher', 'pandev', 'pandev-mcp')
         $teamProcesses = {
-            $lines = @{}
-            foreach ($row in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
-                $lines[[int]$row.ProcessId] = [string]$row.CommandLine
-            }
-            @(Get-Process -Name $images -ErrorAction SilentlyContinue | Where-Object {
-                $line = $lines[[int]$_.Id]
-                $isNpx = ($line -and ($line -match 'b2c-dashboard' -or $line -match 'dashboard\s+--serve' -or
-                                      $line -match '\\_npx\\'))
-                if (-not $isNpx -and $_.Path) {
-                    $isNpx = $_.Path -match '\\_npx\\' -or
-                        ($npxCopy -and $_.Path.StartsWith($npxCopy, [StringComparison]::OrdinalIgnoreCase))
-                }
-                -not $isNpx
-            })
+            @(Get-Process -Name $images -ErrorAction SilentlyContinue)
         }
         $found = $false
         for ($round = 0; $round -lt 3; $round++) {
@@ -323,20 +411,7 @@ $PandevInstallOutcome = @{ Code = 1 }
             }
         }
 
-        # 3. Cost data outside the package. On Windows the team edition keeps its own state in
-        #    the package's LocalState, and these places hold what `pandev cost web` wrote -
-        #    which is also where the npx edition lives. So they go only when it does not.
-        #    ~/pandev-cost.html is an offline copy of the dashboard and holds prompt texts.
-        if ($npxStays) {
-            Write-Note $npxNote
-        } else {
-            Remove-OurPath (Join-Path $HOME '.config\pandev') 'Dashboard settings and data removed'
-            Remove-OurPath (Join-Path $HOME '.pandev') 'Local data removed (.pandev)'
-            Remove-OurPath (Join-Path $HOME 'pandev-open.html') 'Dashboard jump page removed'
-            Remove-OurPath (Join-Path $HOME 'pandev-cost.html') 'Dashboard page removed (pandev-cost.html)'
-        }
-
-        # 4. The package last: Windows deletes its LocalState (token, queue, logs) with it.
+        # 3. The package last: Windows deletes its LocalState (token, queue, logs) with it.
         if (@(Get-AppxPackage -Name 'PandevInc.PandevCLIPlugin' -ErrorAction SilentlyContinue).Count -gt 0) {
             try {
                 Get-AppxPackage -Name 'PandevInc.PandevCLIPlugin' | Remove-AppxPackage -ErrorAction Stop
@@ -389,9 +464,17 @@ $PandevInstallOutcome = @{ Code = 1 }
                 Remove-Item -LiteralPath $Root -Force -ErrorAction SilentlyContinue
             }
         }
-        Remove-Skeleton -Root (Join-Path $HOME '.claude') -EmptyDirs @('debug', 'projects') -EmptyFile 'history.jsonl'
-        Remove-Skeleton -Root (Join-Path $HOME '.codex') -EmptyDirs @('sessions') -EmptyFile ''
+        # the old watcher made them in user.home (USERPROFILE), not in Windows PowerShell's $HOME
+        Remove-Skeleton -Root (Join-Path $userHome '.claude') -EmptyDirs @('debug', 'projects') -EmptyFile 'history.jsonl'
+        Remove-Skeleton -Root (Join-Path $userHome '.codex') -EmptyDirs @('sessions') -EmptyFile ''
 
+        # The closed npx edition installed globally (npm i -g pandev) answers `pandev` after all this:
+        # only npm removes it, and calling PanDev fully removed then would be untrue.
+        $npmPandev = @(Get-Command pandev -All -ErrorAction SilentlyContinue | Where-Object {
+            $_.Source -match '\\npm\\|node_modules' })
+        if ($npmPandev.Count -gt 0) {
+            Write-Left "The closed npx pandev is still installed globally: ``pandev`` here is $($npmPandev[0].Source)" 'npm installed it - remove it with  npm uninstall -g pandev'
+        }
         if (-not $state.Reported) {
             Write-Host '  Nothing of PanDev was found for this account.'
         }
@@ -405,11 +488,7 @@ $PandevInstallOutcome = @{ Code = 1 }
         }
         Write-Host ""
         if ($state.Clean) {
-            if ($npxStays) {
-                Write-Host 'The PanDev CLI Plugin is removed.' -ForegroundColor Green
-            } else {
-                Write-Host 'PanDev is fully removed.' -ForegroundColor Green
-            }
+            Write-Host 'PanDev is fully removed.' -ForegroundColor Green
         } else {
             Write-Host 'Some parts of PanDev are still here - see [X] above.' -ForegroundColor Red
         }
@@ -418,9 +497,9 @@ $PandevInstallOutcome = @{ Code = 1 }
     }
 
     # Templated by CI. Publish step rewrites these literals on every release.
-    $VERSION = '2.5.28'
-    $TAG = 'v2.5.28'
-    $WINDOWS_AMD64_SHA256 = '74f767cd26f4a6c16561ccad9a16bd42d05b29e06a7cb01de011a2904a2155b0'
+    $VERSION = '2.5.42'
+    $TAG = 'v2.5.42'
+    $WINDOWS_AMD64_SHA256 = '9227603d6b01b5b674e42efeb682cc0416567bba0c642d5ad97ae3f7fac45ab6'
 
     $REPO = 'pandev-metriks/pandev-cli'
     $ASSET_NAME = "pandev-cli-plugin_${VERSION}_Windows_amd64.zip"
@@ -446,7 +525,7 @@ $PandevInstallOutcome = @{ Code = 1 }
 
     # Detect un-templated state by SHA *shape* (64 lowercase hex chars),
     # NOT by literal token equality. Earlier we compared against
-    # '74f767cd26f4a6c16561ccad9a16bd42d05b29e06a7cb01de011a2904a2155b0', but the publish step's str.replace runs
+    # '9227603d6b01b5b674e42efeb682cc0416567bba0c642d5ad97ae3f7fac45ab6', but the publish step's str.replace runs
     # over THE WHOLE FILE - including the literal token inside this check
     # - so after templating the comparison became
     # "$WINDOWS_AMD64_SHA256 -eq <the actual hash>", which is always true,
@@ -560,8 +639,23 @@ $PandevInstallOutcome = @{ Code = 1 }
         # caller's session continues unharmed.
         return
     }
-    # The package is in: everything below (PATH, the watcher) only warns.
+    # The package is in: everything below (leftovers, PATH, the watcher) only warns.
     $PandevInstallOutcome.Code = 0
+
+    # What the closed npx pandev left (PDM-5805): an update runs this script, so it goes at the next one.
+    # Only a warning, whatever goes wrong: the package is in, and under -From an error here would count
+    # the update as failed.
+    try {
+        foreach ($result in (Remove-NpxLeftovers)) {
+            if ($result.Ok) {
+                Write-Host "  [OK] $($result.Text)" -ForegroundColor Green
+            } else {
+                Write-Host "WARNING: $($result.Text). $($result.Fix)" -ForegroundColor Yellow
+            }
+        }
+    } catch {
+        Write-Host "WARNING: the leftovers of the closed npx pandev were not removed: $($_.Exception.Message). The next update tries again." -ForegroundColor Yellow
+    }
 
     # -----------------------------------------------------------------------
     # Make the `pandev` command actually resolvable.

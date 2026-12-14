@@ -2,44 +2,48 @@
 
 ## Reporting
 
-Email **admin@pandev.io**. If you prefer, open a
-[draft security advisory](../../security/advisories/new) instead — that keeps the report
-private until a fix ships.
+Email **admin@pandev.io**.
 
-Please do not open a public issue for anything that touches user data.
+Please do not open a public issue for anything that touches tokens, user data or updates.
 
 We aim to acknowledge within two working days.
 
 ## What we consider a security issue here
 
-This tool reads files that contain prompts, code fragments and sometimes credentials. Anything
-that widens the blast radius of that is in scope:
+The plugin runs on developer machines, holds a PanDev token and installs its own updates.
+Anything that weakens that is in scope:
 
-- **Any outbound network activity.** There should be none, ever. If you observe a connection
-  attempt, that is the highest-severity report we can receive — see [docs/VERIFY.md](docs/VERIFY.md)
-  for how to capture it.
-- **The dashboard file being written world-readable**, outside the user's home directory, or to
-  a predictable shared path. It is meant to be `0600` in your own home directory and it contains
-  prompt text.
-- **Prompt text or file contents appearing anywhere they should not** — in logs, in temporary
-  files, in `--json` output that documents itself as counts-only.
-- **Command injection through file paths, branch names or task keys.** This tool shells out to
-  `git` and reads attacker-influenceable strings from repositories.
-- **Path traversal** when resolving log directories from `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
-- **A checksum mismatch** between a published release artifact and what the registry serves.
+- **The update chain.** The plugin installing, or `pandev verify` accepting, a file that is not
+  signed in a current PanDev manifest: a way around the signature, date, version or checksum
+  checks, a rollback to an older manifest, a download from a host the plugin should not use.
+  How the chain works: [CLI plugin updates](https://pandev-metrics.com/docs/setup/cli/updates).
+- **A published file that does not match its signed manifest** — see
+  [docs/VERIFY.md](docs/VERIFY.md) for how to check.
+- **The token** readable by other users of the machine, or appearing in logs, command output
+  or anywhere you did not put it yourself.
+- **Data beyond what the [README](README.md) lists.** Command arguments, flags, output,
+  environment variables or file contents leaving the machine, or prompt text that reaches the
+  server with a secret or personal data the masking should have caught.
+- **Command injection** through file paths, branch names or other strings the plugin reads from
+  repositories and agent logs.
+- **The installers** (`install.sh`, `install.ps1` and their beta copies) running code they did
+  not check, or changing files and settings that are not PanDev's own.
 
 ## Not in scope
 
-- Inaccurate cost figures. They are estimates from published rate tables and are explicitly not
-  an invoice — see the LICENSE. Report those as ordinary issues; we do want them.
-- The contents of your own dashboard file after you have shared it yourself.
-- Vulnerabilities in Node, npm or your terminal emulator.
+- Vulnerabilities in Homebrew, PowerShell, your shell or your terminal emulator.
+- Numbers in PanDev Metrics that look wrong. Report those as ordinary issues.
 
 ## Supported versions
 
-The latest published version is supported. Because this tool has no update check and no version
-telemetry by design, we cannot notify you — fixes are announced on the
-[Releases](../../releases) page and older broken versions are marked with `npm deprecate`, which
-your package manager will print at install time.
+The current release of each channel: prod (`install.sh`, `install.ps1`, formula
+`pandev-cli-plugin`) and beta (`install-experimental.sh`, `install-experimental.ps1`, formula
+`pandev-cli-plugin-beta`).
 
-If you install with `npx pandev`, you get the current version on every run.
+From version 2.5.25 the plugin updates itself, so with automatic updates on a fix reaches a
+machine within a few hours of its release. PanDev can also withdraw a broken version from the
+signed manifest so that no plugin installs it. Fixes ship as new releases on the
+[Releases](https://github.com/pandev-metriks/pandev-cli/releases) page.
+
+Versions before 2.5.25 do not update themselves: re-run the install command from the
+[README](README.md#install).

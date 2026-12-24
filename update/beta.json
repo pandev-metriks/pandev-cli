@@ -1,44 +1,40 @@
 {
   "schema": 1,
   "channel": "beta",
-  "version": "2.5.42",
-  "tag": "v2.5.42-beta",
-  "commit": "63b958c55292149d1c0c09c979c4f0f2c2aa0d04",
-  "issued_at": "2026-12-21T01:03:11Z",
-  "expires_at": "2027-01-04T01:03:11Z",
+  "version": "3.0.0",
+  "tag": "v3.0.0-beta",
+  "commit": "671b874a6432a22fa9099a467bfb822ac8199d67",
+  "issued_at": "2026-12-24T13:44:40Z",
+  "expires_at": "2027-01-07T13:44:40Z",
   "paused": false,
   "revoked": [],
   "assets": {
-    "pandev-cli-plugin_2.5.42_Linux_amd64.tar.gz": {
-      "sha256": "757d73b48e1fb3e6b73778814b63b037bb1e83c903428dad540d500e20273a27",
-      "size": 56882672
+    "pandev-cli-plugin_3.0.0_Linux_amd64.tar.gz": {
+      "sha256": "4c12b790bad15da7f9f8947f8d09bb94805e143744d3107edf3e8ae598a30654",
+      "size": 101375848
     },
-    "pandev-cli-plugin_2.5.42_Windows_amd64.zip": {
-      "sha256": "bf04d58d1141b31199d1adc76ef9965c055023ca3b289162a98e59eb9845c5f2",
-      "size": 38152637
+    "pandev-cli-plugin_3.0.0_macOS_amd64.tar.gz": {
+      "sha256": "4d191f7173b477300a9f4bdaa8bd6bd3a8746099f11f7aa26cee2c3dc268d4ca",
+      "size": 99905904
     },
-    "pandev-cli-plugin_2.5.42_macOS_amd64.tar.gz": {
-      "sha256": "8c5b17710b7eadd467d0ec150a58529e862d7284b654e379372380edbb223d17",
-      "size": 53828892
-    },
-    "pandev-cli-plugin_2.5.42_macOS_arm64.tar.gz": {
-      "sha256": "0297b2104960591566847068f71d0f309da4bc0453e129d4efe2dbd6e30c4ec8",
-      "size": 52455432
+    "pandev-cli-plugin_3.0.0_macOS_arm64.tar.gz": {
+      "sha256": "b95a36ba3eb21782766dfe1a58c22fa5d666918e16d6c0662b9bc68887da5cef",
+      "size": 94964448
     }
   },
   "formula": {
     "path": "Formula/pandev-cli-plugin-beta.rb",
-    "sha256": "919ffb3c807aa3a0882ef69248fd11c3e45af930346401c3b35b54d36546f0dc",
-    "size": 3011
+    "sha256": "87292df30991328ff9791c2b2100f13f27785deeb28b91a5447deb4f00e2b8f0",
+    "size": 3002
   },
   "installers": {
     "install-experimental.sh": {
-      "sha256": "694fdccb44b32791f0920aad226a9cea0021085bf520447738e52e9e9995e1ad",
-      "size": 71801
+      "sha256": "84f65fef193155a9d462efc35ded2dd0725bd62eb99af46275f66e97c93ed107",
+      "size": 77533
     },
     "install-experimental.ps1": {
-      "sha256": "7bf91218616259faba4dc79f408a3a29aa7f7fac900aeaeb25623d752c8fdab7",
-      "size": 44561
+      "sha256": "a0002d12e93e41c2cdc28a5c917c3ff722a647c28023583fe73410ce66fac8d5",
+      "size": 44953
     }
   }
 }

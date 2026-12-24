@@ -14,12 +14,12 @@
 #  edit the rendered copies by hand.
 #
 #  Tokens replaced by the publish step (do NOT pre-fill them here):
-#    2.5.42               — semantic version, e.g. 2.5.0
-#    v2.5.42-beta                   — release tag hosting the assets, e.g. v2.5.0-beta
+#    3.0.0               — semantic version, e.g. 2.5.0
+#    v3.0.0-beta                   — release tag hosting the assets, e.g. v2.5.0-beta
 #    Beta               — human-readable channel name: Beta | Stable
 #    pandev-cli-plugin-beta               — formula name: pandev-cli-plugin[-beta]
-#    bf04d58d1141b31199d1adc76ef9965c055023ca3b289162a98e59eb9845c5f2  — checksum of the Windows .zip asset
-#    757d73b48e1fb3e6b73778814b63b037bb1e83c903428dad540d500e20273a27 / 0297b2104960591566847068f71d0f309da4bc0453e129d4efe2dbd6e30c4ec8 / 8c5b17710b7eadd467d0ec150a58529e862d7284b654e379372380edbb223d17
+#      — checksum of the Windows .zip asset
+#    4c12b790bad15da7f9f8947f8d09bb94805e143744d3107edf3e8ae598a30654 / b95a36ba3eb21782766dfe1a58c22fa5d666918e16d6c0662b9bc68887da5cef / 4d191f7173b477300a9f4bdaa8bd6bd3a8746099f11f7aa26cee2c3dc268d4ca
 #                            — checksums of the tar.gz assets (the same tokens the
 #                              Formula uses); the direct install and the Homebrew
 #                              pre-check verify the download against them (PDM-5479)
@@ -39,8 +39,8 @@
 # =============================================================================
 set -e
 
-VERSION="2.5.42"
-TAG="v2.5.42-beta"
+VERSION="3.0.0"
+TAG="v3.0.0-beta"
 CHANNEL="Beta"
 FORMULA_NAME="pandev-cli-plugin-beta"
 
@@ -70,14 +70,14 @@ BIN_LINK="$BIN_DIR/pandev"
 
 # Windows-only: SHA256 of the .zip asset. Used to verify the download in the
 # `curl | bash` path where there's no Homebrew Formula to do it for us.
-WINDOWS_AMD64_SHA256="bf04d58d1141b31199d1adc76ef9965c055023ca3b289162a98e59eb9845c5f2"
+WINDOWS_AMD64_SHA256=""
 
 # macOS/Linux: SHA256 of the tar.gz assets. The Formula verifies its own download, but the
 # direct install had no check at all (PDM-5479), and the Homebrew path now downloads the
 # archive once before anything is removed.
-LINUX_AMD64_SHA256="757d73b48e1fb3e6b73778814b63b037bb1e83c903428dad540d500e20273a27"
-MACOS_ARM64_SHA256="0297b2104960591566847068f71d0f309da4bc0453e129d4efe2dbd6e30c4ec8"
-MACOS_AMD64_SHA256="8c5b17710b7eadd467d0ec150a58529e862d7284b654e379372380edbb223d17"
+LINUX_AMD64_SHA256="4c12b790bad15da7f9f8947f8d09bb94805e143744d3107edf3e8ae598a30654"
+MACOS_ARM64_SHA256="b95a36ba3eb21782766dfe1a58c22fa5d666918e16d6c0662b9bc68887da5cef"
+MACOS_AMD64_SHA256="4d191f7173b477300a9f4bdaa8bd6bd3a8746099f11f7aa26cee2c3dc268d4ca"
 
 # `curl ... | bash -s -- --uninstall` removes PanDev instead of installing it.
 MODE="install"
@@ -188,10 +188,41 @@ stop_team_watcher() {
             systemctl --user reset-failed pandev-watcher.service 2>/dev/null || true
         fi
     fi
-    # this user's watchers of the jar (tar.gz, brew) - not another system's with its own home (other_system):
-    # pkill cannot tell them apart (review of !163)
-    for pid in $(pgrep -u "$(id -u)" -f 'pandev-myapp\.jar --watcher' 2>/dev/null); do
-        other_system "$pid" || kill "$pid" 2>/dev/null || true
+    # PanDev CLI 3.x на Rust (PDM-6190) ставит свою службу под своим именем — io.pandev.cli /
+    # pandev-cli.service; без этого удаление и откат на Java оставляли бы её работать рядом.
+    if [[ "$OS" == "Darwin" ]]; then
+        launchctl bootout "gui/$(id -u)/io.pandev.cli" 2>/dev/null || true
+        rm -f "$HOME/Library/LaunchAgents/io.pandev.cli.plist" 2>/dev/null || true
+    else
+        if command -v systemctl &>/dev/null; then
+            systemctl --user disable --now pandev-cli.service 2>/dev/null || true
+        fi
+        rm -f "$HOME/.config/systemd/user/pandev-cli.service" 2>/dev/null || true
+        if command -v systemctl &>/dev/null; then
+            systemctl --user daemon-reload 2>/dev/null || true
+            systemctl --user reset-failed pandev-cli.service 2>/dev/null || true
+        fi
+        # без systemd 3.x ставит автозапуск сеанса — после отката он поднимал бы `pandev --watcher` Java
+        rm -f "$HOME/.config/autostart/pandev-cli.desktop" 2>/dev/null || true
+    fi
+    # this user's watchers of the jar (tar.gz, brew) and of the 3.x binary (`<…>/pandev --watcher`) - not
+    # another system's with its own home (other_system): pkill cannot tell them apart (review of !163)
+    stopped_pids=""
+    for pid in $(pgrep -u "$(id -u)" -f 'pandev-myapp\.jar --watcher|(^|/)pandev --watcher( |$)' 2>/dev/null); do
+        if ! other_system "$pid"; then
+            kill "$pid" 2>/dev/null || true
+            stopped_pids="$stopped_pids $pid"
+        fi
+    done
+    # дождаться их конца (до 5 с): наблюдатель 3.x посреди переноса входа успел бы снять вход Java
+    # уже после того, как откат его вернул (служба сама ждёт остановки, процесс мимо неё — нет)
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        alive=""
+        for pid in $stopped_pids; do
+            kill -0 "$pid" 2>/dev/null && alive=1
+        done
+        [ -z "$alive" ] && break
+        sleep 0.5
     done
 }
 
@@ -440,7 +471,7 @@ team_pids() {
     # the shim as a running script (`/bin/sh <shim>`, as launchd and systemd ran it): an editor, `tail -f`
     # or `bash -c '... b2c-dashboard.sh'` on its files is somebody's own. A script that gets the shim as
     # a later argument still matches: the home may hold spaces, so the pattern cannot tell the first one
-    pgrep -u "$uid" -f 'pandev-myapp\.jar|/pandev/bin/watcher\.sh|^[^ ]*sh /.*/b2c-dashboard(-open)?\.sh( |$)' 2>/dev/null | while read -r pid; do
+    pgrep -u "$uid" -f 'pandev-myapp\.jar|/pandev/bin/watcher\.sh|(^|/)pandev --watcher( |$)|^[^ ]*sh /.*/b2c-dashboard(-open)?\.sh( |$)' 2>/dev/null | while read -r pid; do
         other_system "$pid" && continue
         if [ "$npx_shared" = 1 ]; then
             case "$(ps -o command= -p "$pid" 2>/dev/null || true)" in
@@ -700,19 +731,24 @@ pkg_app_of() {
 }
 
 run_uninstall() {
-    local uid pattern had_service had_dashboard had_processes had_brew i round label pid_list
+    local uid pattern had_service had_dashboard had_processes had_brew i round label pid_list service_files service_file service_left
     uid="$(id -u)"
     echo ""
 
     had_service=0
+    # служба CLI на Java и служба PanDev CLI 3.x на Rust (PDM-6190)
+    # массивом: строка разбилась бы по пробелу в домашнем каталоге
     if [[ "$OS" == "Darwin" ]]; then
-        service_file="$HOME/Library/LaunchAgents/io.pandev.watcher.plist"
+        service_files=("$HOME/Library/LaunchAgents/io.pandev.watcher.plist" "$HOME/Library/LaunchAgents/io.pandev.cli.plist")
     else
-        service_file="$HOME/.config/systemd/user/pandev-watcher.service"
+        service_files=("$HOME/.config/systemd/user/pandev-watcher.service" "$HOME/.config/systemd/user/pandev-cli.service"
+            "$HOME/.config/autostart/pandev-cli.desktop")
     fi
-    if [ -e "$service_file" ]; then
-        had_service=1
-    fi
+    for service_file in "${service_files[@]}"; do
+        if [ -e "$service_file" ]; then
+            had_service=1
+        fi
+    done
     had_processes=0
     if [ -n "$(team_pids)" ]; then
         had_processes=1
@@ -724,9 +760,14 @@ run_uninstall() {
     # 1. The service first, so that nothing restarts what is stopped below.
     stop_team_watcher
     # по факту (Грабли №11): файл службы действительно ушёл
-    if [ -e "$service_file" ]; then
-        report_fail "The background service file is still here: $service_file" "Delete it: rm \"$service_file\""
-    elif [ "$had_service" = 1 ]; then
+    service_left=0
+    for service_file in "${service_files[@]}"; do
+        if [ -e "$service_file" ]; then
+            service_left=1
+            report_fail "The background service file is still here: $service_file" "Delete it: rm \"$service_file\""
+        fi
+    done
+    if [ "$service_left" = 0 ] && [ "$had_service" = 1 ]; then
         report_ok "Background service removed"
     fi
     # the closed npx pandev's login service too: it would bring its daemon back
@@ -771,16 +812,22 @@ run_uninstall() {
         fi
     fi
     remove_path "$HOME/.local/share/pandev" "Program data removed (~/.local/share/pandev)"
+    # PanDev CLI 3.x на Rust кладёт данные в $XDG_DATA_HOME/pandev/cli, если путь абсолютный (PDM-6190)
+    case "${XDG_DATA_HOME:-}" in
+        /*) [ "$XDG_DATA_HOME" != "$HOME/.local/share" ] && \
+                remove_path "$XDG_DATA_HOME/pandev/cli" "Program data removed ($XDG_DATA_HOME/pandev/cli)" ;;
+    esac
     remove_path "$HOME/Library/Application Support/pandev" "Program data removed (~/Library/Application Support/pandev)"
     remove_path "$HOME/.local/share/pandev-cli-plugin" "Old program files removed (~/.local/share/pandev-cli-plugin)"
     remove_path "$HOME/Library/Application Support/pandev-cli-plugin" "Old program files removed (~/Library/Application Support/pandev-cli-plugin)"
     remove_our_link "$BIN_LINK"
     remove_our_link "$BIN_DIR/pandev-cli-plugin"
     remove_path "$BIN_DIR/pandev-mcp" "MCP server shim removed (~/.local/bin/pandev-mcp)"
+    # ~/.pandev/tracker belongs to the desktop tracker (its AI mark, the VS Code plugin's Copilot snapshot)
     if [ "$npx_shared" = 1 ]; then
-        remove_dir_except "$INSTALL_DIR" "Program files and local data removed (~/.pandev)" "$NPX_KEEP_HOME"
+        remove_dir_except "$INSTALL_DIR" "Program files and local data removed (~/.pandev)" "$NPX_KEEP_HOME tracker"
     else
-        remove_path "$INSTALL_DIR" "Program files and local data removed (~/.pandev)"
+        remove_dir_except "$INSTALL_DIR" "Program files and local data removed (~/.pandev)" "tracker"
         # pages of the closed cost report (PDM-5805); ~/pandev-cost.html holds prompt texts
         remove_path "$HOME/pandev-open.html" "Jump page of the closed npx pandev removed (~/pandev-open.html)"
         remove_path "$HOME/pandev-cost.html" "Data of the closed cost report removed (~/pandev-cost.html)"
@@ -813,13 +860,13 @@ run_uninstall() {
 
     # 4. Check, don't assume.
     if [[ "$OS" == "Darwin" ]]; then
-        for label in io.pandev.watcher; do
+        for label in io.pandev.watcher io.pandev.cli; do
             if launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
                 report_fail "Service $label is still loaded" "Run: launchctl bootout gui/$uid/$label"
             fi
         done
     elif command -v systemctl &>/dev/null; then
-        for label in pandev-watcher; do
+        for label in pandev-watcher pandev-cli; do
             if systemctl --user is-active --quiet "$label.service" 2>/dev/null; then
                 report_fail "Service $label is still running" "Run: systemctl --user disable --now $label.service"
             fi
@@ -985,7 +1032,8 @@ fi
 # The payload directories of the direct install. Every path that finds the program
 # (LauncherPath, the watcher.sh shim, the uninstallers) relies on exactly these under
 # ~/.pandev, so an update replaces them in place instead of moving the install elsewhere.
-PAYLOAD_DIRS="bin lib runtime scripts"
+# asr — модели распознавания встреч PanDev CLI 3.x на Rust (PDM-6190); у архивов на Java его нет.
+PAYLOAD_DIRS="bin lib runtime scripts asr"
 STAGE_DIR="$INSTALL_DIR/.staging.$$"
 PREVIOUS_DIR="$INSTALL_DIR/.previous"
 RECEIPT="$INSTALL_DIR/install.json"
@@ -1004,6 +1052,8 @@ RECOVERED=0
 HAD_PREVIOUS=0
 # set when this run has started moving payloads: only then is .previous this run's own
 SWAP_STARTED=0
+# payload directories this run's swap put in place: a rollback removes those the previous version did not have
+PLACED_DIRS=""
 # set when the new version refused --install: the rollback is expected, not a crash
 ROLLBACK_REASON=""
 
@@ -1098,6 +1148,11 @@ recover_interrupted_swap() {
         return 0
     fi
     echo "An earlier install was interrupted: putting the previous version back first..."
+    # Возвращается CLI на Java: asr у него нет, этот каталог положила прерванная установка 3.x —
+    # новые каталоги встают только после того, как старые целиком ушли в .previous.
+    if [ -f "$PREVIOUS_DIR/lib/pandev-myapp.jar" ] && [ ! -e "$PREVIOUS_DIR/asr" ]; then
+        rm -rf "$INSTALL_DIR/asr"
+    fi
     for payload_dir in $PAYLOAD_DIRS; do
         if [ -e "$PREVIOUS_DIR/$payload_dir" ]; then
             rm -rf "$INSTALL_DIR/$payload_dir"
@@ -1108,6 +1163,8 @@ recover_interrupted_swap() {
         mv "$PREVIOUS_DIR/install.json" "$RECEIPT"
     fi
     rm -rf "$PREVIOUS_DIR"
+    # вход Java — после stop_team_watcher ниже (RESTORE_LOGIN): наблюдатель прерванной 3.x ещё может работать
+    RESTORE_LOGIN=1
     # the run that died had already stopped the service: whatever happens next, start it again
     RECOVERED=1
 }
@@ -1206,11 +1263,35 @@ swap_in_staged_payload() {
     for payload_dir in $PAYLOAD_DIRS; do
         if [ -e "$STAGE_DIR/$payload_dir" ]; then
             mv "$STAGE_DIR/$payload_dir" "$INSTALL_DIR/$payload_dir" || return 1
+            PLACED_DIRS="$PLACED_DIRS $payload_dir"
         fi
     done
     rmdir "$STAGE_DIR" 2>/dev/null || true
     # Check, don't assume: the program must be where every launcher looks for it.
     [ -x "$INSTALL_DIR/bin/pandev" ] && [ -d "$INSTALL_DIR/lib" ] && [ -d "$INSTALL_DIR/runtime" ]
+}
+
+# PanDev CLI 3.x на Rust (PDM-6190) при первом запуске забирает вход CLI на Java себе, удаляет его токен
+# и ставит отметку переноса. Откат на Java возвращает вход (JWT из входа 3.x) и снимает отметку — иначе
+# Java работала бы без входа, а следующая попытка 3.x, увидев отметку, ничего не перенесла бы.
+restore_java_login() {
+    [ -f "$INSTALL_DIR/lib/pandev-myapp.jar" ] || return 0
+    case "${XDG_DATA_HOME:-}" in
+        /*) rust_share="$XDG_DATA_HOME" ;;
+        *) rust_share="$HOME/.local/share" ;;
+    esac
+    for rust_data in "$HOME/Library/Application Support/pandev/cli" "$rust_share/pandev/cli"; do
+        [ -d "$rust_data" ] || continue
+        rm -f "$rust_data/migrated-from-java"
+        if [ ! -s "$HOME/.config/pandev/token" ] && [ -f "$rust_data/token" ]; then
+            jwt="$(sed -n 's/.*"jwt":"\([^"]*\)".*/\1/p' "$rust_data/token" 2>/dev/null | head -1)"
+            if [ -n "$jwt" ] && [ -s "$HOME/.config/pandev/server.conf" ]; then
+                (umask 077 && printf '%s\n' "$jwt" > "$HOME/.config/pandev/token") 2>/dev/null || true
+            fi
+            jwt=""
+        fi
+    done
+    return 0
 }
 
 # Undoes swap_in_staged_payload: the previous payload and receipt come back.
@@ -1221,6 +1302,9 @@ restore_previous_payload() {
         if [ -e "$PREVIOUS_DIR/$payload_dir" ]; then
             rm -rf "$INSTALL_DIR/$payload_dir"
             mv "$PREVIOUS_DIR/$payload_dir" "$INSTALL_DIR/$payload_dir" || return 1
+        else
+            # у прежней версии такого каталога не было (asr у CLI на Java), его положила эта установка
+            case " $PLACED_DIRS " in *" $payload_dir "*) rm -rf "$INSTALL_DIR/$payload_dir" ;; esac
         fi
     done
     rm -f "$RECEIPT"
@@ -1291,9 +1375,11 @@ on_exit() {
                 started="  The previous version is running again; the update did not happen."
                 not_started="  The previous version could not be started either."
             fi
+            # The new version may have started a watcher of its own already. Сначала остановить его,
+            # потом возвращать вход Java: живой наблюдатель 3.x ещё переносит вход и снял бы его снова.
+            stop_team_watcher
+            restore_java_login
             if [ -x "$INSTALL_DIR/bin/pandev" ]; then
-                # The new version may have started a watcher of its own already.
-                stop_team_watcher
                 if "$INSTALL_DIR/bin/pandev" --install; then
                     echo "$started"
                 else
@@ -1368,6 +1454,9 @@ PHASE="replacing"
 # the already running one kept sending until reboot (PDM-4862). `pandev --install` at the end
 # registers the service again; credentials in ~/.config/pandev are not touched.
 stop_team_watcher
+if [ "${RESTORE_LOGIN:-0}" = 1 ]; then
+    restore_java_login
+fi
 if [ -n "$BREW_TAP_DIR" ]; then
     # Our tap stays: only the formulas go, and the legacy beta tap.
     remove_homebrew_formulas

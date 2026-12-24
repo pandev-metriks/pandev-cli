@@ -50,6 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.read.outputs.version }}
+      rust: ${{ steps.read.outputs.rust }}
     steps:
       - name: Checkout source from GitLab
         env:
@@ -75,10 +76,14 @@ jobs:
           fi
           echo "Version: $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # 3.x — PanDev CLI на Rust из конвейера трекера (PDM-6190): архивы не собираются здесь,
+          # а берутся с CDN по суммам release/rust-cli.json (джоба rust).
+          if [ -f release/rust-cli.json ]; then echo "rust=true" >> "$GITHUB_OUTPUT"; else echo "rust=false" >> "$GITHUB_OUTPUT"; fi
 
   build:
     name: Build Beta (${{ matrix.os }} - ${{ matrix.arch }})
     needs: version
+    if: needs.version.outputs.rust != 'true'
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -290,6 +295,7 @@ jobs:
   build-windows:
     name: Build Beta (windows-latest - amd64)
     needs: version
+    if: needs.version.outputs.rust != 'true'
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -406,12 +412,48 @@ jobs:
           name: beta-windows-latest-amd64
           path: ${{ env.ASSET }}
 
+  # ===========================================================================
+  # 3.x: PanDev CLI на Rust (PDM-6190). Собирает конвейер трекера и кладёт на CDN; сюда —
+  # ровно те архивы, чьи sha256 и размеры закреплены в release/rust-cli.json этого коммита,
+  # под именами релиза. Пакета MSIX нет — Windows остаётся на CLI на Java.
+  # ===========================================================================
+  rust:
+    name: Fetch PanDev CLI (Rust) from CDN
+    needs: version
+    if: needs.version.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout source from GitLab
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: |
+          git clone --depth 100 --branch "$SRC_REF" "https://oauth2:${GITLAB_TOKEN}@${GITLAB_REPO}" .
+          if [ -n "$SRC_SHA" ]; then git checkout --quiet "$SRC_SHA"; fi
+
+      - name: Fetch and verify the pinned archives
+        run: python3 -I ci/rust_cli.py fetch rust-assets "$VERSION"
+
+      # Тот же смоук, что у сборки на Java: программа запускается и называет свою версию.
+      - name: Smoke-test the Linux archive
+        run: |
+          mkdir smoke && tar -xzf "rust-assets/pandev-cli-plugin_${VERSION}_Linux_amd64.tar.gz" -C smoke
+          smoke/bin/pandev --version | grep -F "v$VERSION"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta-rust
+          path: rust-assets/*.tar.gz
+
   publish:
     name: Publish Beta Release
-    needs: [version, build, build-windows]
+    needs: [version, build, build-windows, rust]
     # Windows may fail without withholding macOS/Linux artifacts from users —
-    # same contract the beta channel has always had.
-    if: always() && needs.version.result == 'success' && needs.build.result == 'success'
+    # same contract the beta channel has always had. 3.x: archives come from the rust job.
+    if: >-
+      always() && needs.version.result == 'success' &&
+      (needs.build.result == 'success' || needs.rust.result == 'success')
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
